@@ -1,0 +1,8 @@
+# Lightweight dependency list used ONLY by GitHub Actions (CI).
+# It skips ultralytics/PyTorch (about 2 GB) so CI finishes in about a minute.
+# Tests that need YOLO weights or Stockfish skip themselves automatically.
+numpy>=1.26
+chess>=1.10
+streamlit>=1.50
+opencv-python-headless>=4.9   # "headless" = no GUI libraries, works on servers
+pytest>=8.0

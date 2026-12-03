@@ -1,0 +1,35 @@
+# CODEOWNERS - GitHub automatically asks these people to review any pull
+# request that touches their files. Replace the usernames with your real
+# GitHub usernames (keep the @ sign).
+#
+# Later lines win over earlier lines.
+
+# Default owner for anything not listed below (M2 owns the shell)
+*                               @M2-GITHUB-USERNAME
+
+# Shared contract: everyone must approve
+/chessvision/contracts.py       @M1-GITHUB-USERNAME @M2-GITHUB-USERNAME @M3-GITHUB-USERNAME
+
+# Module 1 - Vision
+/chessvision/vision/            @M1-GITHUB-USERNAME
+/chessvision/ui/camera_panel.py @M1-GITHUB-USERNAME
+/data/                          @M1-GITHUB-USERNAME
+/models/                        @M1-GITHUB-USERNAME
+/training/                      @M1-GITHUB-USERNAME
+/tests/vision/                  @M1-GITHUB-USERNAME
+/docs/vision.md                 @M1-GITHUB-USERNAME
+
+# Module 2 - Position Core & App Shell
+/chessvision/position/          @M2-GITHUB-USERNAME
+/chessvision/ui/position_panel.py @M2-GITHUB-USERNAME
+/chessvision/ui/theme.py        @M2-GITHUB-USERNAME
+/tests/position/                @M2-GITHUB-USERNAME
+/docs/position.md               @M2-GITHUB-USERNAME
+
+# Module 3 - Search & Engine
+/chessvision/ds/                @M3-GITHUB-USERNAME
+/chessvision/search/            @M3-GITHUB-USERNAME
+/chessvision/engine/            @M3-GITHUB-USERNAME
+/chessvision/ui/analysis_panel.py @M3-GITHUB-USERNAME
+/tests/search/                  @M3-GITHUB-USERNAME
+/docs/search.md                 @M3-GITHUB-USERNAME
