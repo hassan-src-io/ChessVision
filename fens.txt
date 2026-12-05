@@ -1,0 +1,24 @@
+# ChessVision - FEN test fixtures (owner: M2)
+# One FEN per line. Lines starting with # are comments.
+# M3 also uses this file to test search algorithms on known positions.
+#
+# Starting position
+rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+# Empty board (placement is fine for round-trip, but it is NOT a legal chess position)
+8/8/8/8/8/8/8/8 w - - 0 1
+# 1. After 1.e4 (Black to move, en passant square e3)
+rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1
+# 2. Sicilian Defence, 1.e4 c5 2.Nf3
+rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2
+# 3. Ruy Lopez after 3.Bb5
+r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3
+# 4. Queen's Gambit Declined
+rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4
+# 5. Italian Game, both sides castled
+r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQ1RK1 w - - 1 6
+# 6. Scholar's mate (Black is checkmated)
+r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4
+# 7. King and pawn endgame
+8/8/8/4k3/8/8/4P3/4K3 w - - 0 1
+# 8. Lucena position (rook endgame)
+1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1
