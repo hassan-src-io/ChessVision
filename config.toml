@@ -1,0 +1,15 @@
+# Streamlit settings shared by everyone (owner: M2).
+# Colours match chessvision/ui/theme.py.
+[theme]
+base = "dark"
+primaryColor = "#E3B341"              # gold: buttons, sliders, focus rings
+backgroundColor = "#0F1720"           # page
+secondaryBackgroundColor = "#17212B"  # sidebar, inputs, code blocks
+textColor = "#E6EDF3"
+font = "sans serif"
+
+[server]
+maxUploadSize = 20                    # MB, enough for phone photos
+
+[browser]
+gatherUsageStats = false
