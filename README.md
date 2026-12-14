@@ -1,1 +1,122 @@
-# ChessVision
+# ♞ ChessVision
+
+**Real-time chessboard recognition, FEN generation and AI move prediction.**
+DSA Lab + AI Lab project by Muhammad Hassan (572397), Muhammad Anees (550614) and Kabir Ul Hasan (562491).
+
+ChessVision takes a camera image of a chessboard and works through these steps:
+
+1. Finds the board and straightens it to a top-down view (OpenCV).
+2. Recognises the 12 piece classes on the 64 squares.
+3. Builds the 8×8 board matrix and encodes it as FEN with our own encoder.
+4. Lets the user correct mistakes and fill in the metadata an image can't show.
+5. Asks Stockfish over UCI for the best move, or uses a built-in alpha-beta search.
+6. Demonstrates BFS, DFS and Greedy Best-First Search on the recognised position.
+
+![pipeline](docs/pipeline.png)
+
+## Quick start
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m streamlit run app.py
+```
+
+Then open http://localhost:8501. Choose **Sample scene → Generate sample** to try the app without a
+real board. You can also upload a photo or screenshot, take a camera snapshot, or use the live OpenCV
+webcam preview.
+
+A trained model (`models/square_mlp.npz`) is included. To rebuild everything from scratch:
+
+```powershell
+.venv\Scripts\python scripts\generate_dataset.py --out data\synth
+.venv\Scripts\python scripts\train_square_classifier.py
+.venv\Scripts\python scripts\evaluate.py
+.venv\Scripts\python scripts\benchmark_search.py > docs\search_benchmark.md
+.venv\Scripts\python -m pytest
+```
+
+### Stockfish
+
+Install Stockfish from https://stockfishchess.org/download/. Then do one of these:
+
+* put the executable in `engines/`,
+* add it to `PATH`, or
+* set `STOCKFISH_PATH`.
+
+Without Stockfish, the app falls back to the built-in alpha-beta search and says so in the interface.
+
+### YOLO detector
+
+`scripts/train.py` trains a YOLOv8 detector with Ultralytics on the same synthetic data, or on any
+YOLO-format dataset. `scripts/export_onnx.py` exports it to ONNX, and the app runs ONNX models through
+OpenCV DNN, so no PyTorch is needed at run time. When `models/chessvision_yolo.onnx` (or a `.pt` file
+with PyTorch available) is present, the app uses it automatically.
+
+> **Note on this machine.** Windows Application Control blocks the PyTorch DLLs, as well as
+> scikit-learn and PyAV, on the development laptop. That is why the project ships a second learned
+> detector that needs only NumPy and OpenCV: hand-written HOG features plus an MLP written in NumPy.
+> Train YOLO on Colab or another PC with `scripts/colab_train_yolo.md`.
+
+## Project layout
+
+```
+app.py                      Streamlit dashboard
+chessvision/
+  board_detection.py        board localisation, perspective warp, grid fitting
+  detector.py               YOLO (ONNX / Ultralytics) and square-classifier back-ends
+  features.py               HOG + intensity features (HOG implemented in NumPy)
+  mlp.py                    neural network in NumPy (Adam, softmax cross-entropy)
+  square_mapping.py         pixel -> square mapping, orientation, hash-table board build
+  fen.py                    custom FEN placement encoder/decoder + metadata
+  validation.py             python-chess validation with readable messages
+  datastructures.py         Stack (linked list), Queue (circular array), PriorityQueue (binary heap)
+  sorting.py                merge sort (ranks detections by confidence)
+  search.py                 BFS, DFS (iterative + recursive), Greedy Best-First, alpha-beta
+  heuristics.py             material/position evaluation, MVV-LVA ordering
+  engine.py                 Stockfish over UCI + fallback
+  synth.py                  synthetic board/scene renderer for training and testing
+  pipeline.py               end-to-end image -> FEN, drawing helpers
+scripts/                    dataset generation, training (MLP and YOLO), ONNX export, evaluation, benchmarks
+tests/                      pytest suite (64 tests)
+docs/ALGORITHMS.md          how each algorithm works and its complexity
+docs/results.json           evaluation metrics
+docs/search_benchmark.md    BFS / DFS / Greedy comparison
+```
+
+## Results
+
+Evaluated with `scripts/evaluate.py` on held-out synthetic data (separate seeds), using the detector **Square classifier (HOG + NumPy MLP)**:
+
+| Metric | Rectified test boards (300) | Camera-like scenes, end to end (200) |
+|---|---|---|
+| Piece precision | 0.995 | 0.965 |
+| Piece recall | 0.994 | 0.950 |
+| Per-square accuracy | 0.998 | 0.981 |
+| Exact-board accuracy | 0.913 | 0.900 |
+| Piece inference time | 88.9 ms | 94.5 ms |
+| Board located (corner error < 2%) | n/a | 0.955 (median error 1.14%) |
+| Board localisation time | n/a | 221.5 ms |
+
+* Auto-orientation is correct on **79%** of the test boards, which use all four orientations and include random piece scatters.
+* Per-class precision and recall are in `docs/results.json`.
+* The search comparison is in [`docs/search_benchmark.md`](docs/search_benchmark.md).
+* The test suite has 65 pytest tests (`python -m pytest`).
+
+These numbers measure synthetic 2-D boards. They are **not** a claim about photos of physical 3-D pieces (see the limitations below).
+
+## Known limitations
+
+* **Piece appearance.** The detector is trained on synthetic 2-D (diagram-style) pieces. It works on
+  screens, printed diagrams and flat boards. Physical 3-D Staunton pieces need a labelled photo dataset;
+  the YOLO training path accepts one without code changes.
+* **Board localisation.** It needs the whole board in view and a visible checker pattern. Heavy
+  shadows or a board edge that blends into the table can still defeat it. For those cases, use the
+  manual-corner option.
+* **Orientation.** Auto-orientation is a heuristic based on square colour and where the white and black
+  pieces sit. For random or unusual positions, set the orientation in the sidebar.
+* **Metadata.** Side to move, castling, en passant and the clocks can't be read from one image, so the
+  user enters them. Castling rights are pre-filled from the king and rook positions.
+* **Search demos.** The BFS, DFS and greedy searches treat both sides' moves as ordinary edges, so a
+  path they find shows a goal is *reachable*, not forced. Move advice comes from Stockfish, or from
+  minimax with alpha-beta when Stockfish is missing.
