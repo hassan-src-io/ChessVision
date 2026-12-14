@@ -26,6 +26,22 @@ Then open http://localhost:8501. Choose **Sample scene → Generate sample** to 
 real board. You can also upload a photo or screenshot, take a camera snapshot, or use the live OpenCV
 webcam preview.
 
+### Phone camera (IP Webcam)
+
+You can use an Android phone as the camera, which usually gives a sharper, steadier top-down shot
+than a laptop webcam:
+
+1. Install **IP Webcam** on the phone, open it and tap **Start server**.
+2. Connect the phone and the computer to the same Wi-Fi network.
+3. In the app, choose **Live camera (webcam or phone) → Phone (IP Webcam app)** and type the address
+   the phone shows, for example `192.168.1.5:8080`.
+4. Use **Take photo (full resolution)** for the best recognition, or turn on **Live preview** to aim
+   the phone. The preview draws the detected board outline on each frame.
+
+To use the phone without the dashboard, run
+`.venv\Scripts\python -m chessvision.camera 192.168.1.5:8080`, which opens a plain viewer window.
+Press `q` to quit. Pass `0` instead of an address to use the laptop webcam.
+
 A trained model (`models/square_mlp.npz`) is included. To rebuild everything from scratch:
 
 ```powershell
@@ -75,10 +91,11 @@ chessvision/
   search.py                 BFS, DFS (iterative + recursive), Greedy Best-First, alpha-beta
   heuristics.py             material/position evaluation, MVV-LVA ordering
   engine.py                 Stockfish over UCI + fallback
+  camera.py                 laptop webcam and phone camera (IP Webcam) sources
   synth.py                  synthetic board/scene renderer for training and testing
   pipeline.py               end-to-end image -> FEN, drawing helpers
 scripts/                    dataset generation, training (MLP and YOLO), ONNX export, evaluation, benchmarks
-tests/                      pytest suite (64 tests)
+tests/                      pytest suite (67 tests)
 docs/ALGORITHMS.md          how each algorithm works and its complexity
 docs/results.json           evaluation metrics
 docs/search_benchmark.md    BFS / DFS / Greedy comparison
@@ -101,7 +118,7 @@ Evaluated with `scripts/evaluate.py` on held-out synthetic data (separate seeds)
 * Auto-orientation is correct on **79%** of the test boards, which use all four orientations and include random piece scatters.
 * Per-class precision and recall are in `docs/results.json`.
 * The search comparison is in [`docs/search_benchmark.md`](docs/search_benchmark.md).
-* The test suite has 65 pytest tests (`python -m pytest`).
+* The test suite has 67 pytest tests (`python -m pytest`).
 
 These numbers measure synthetic 2-D boards. They are **not** a claim about photos of physical 3-D pieces (see the limitations below).
 

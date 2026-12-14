@@ -105,3 +105,51 @@ def test_yolo_postprocess_decodes_and_suppresses():
     assert [d.symbol for d in dets] == ["Q", "k"]
     x1, y1, x2, y2 = dets[0].box
     assert abs(x1 - 64) < 1e-3 and abs(x2 - 144) < 1e-3  # scaled by 832/416
+
+
+def test_ip_webcam_urls():
+    from chessvision.camera import ip_webcam_base, ip_webcam_shot_url, ip_webcam_video_url
+    assert ip_webcam_base("192.168.1.5") == "http://192.168.1.5:8080"
+    assert ip_webcam_base(" 192.168.1.5:8081 ") == "http://192.168.1.5:8081"
+    assert ip_webcam_video_url("http://10.0.0.2:8080/") == "http://10.0.0.2:8080/video"
+    assert ip_webcam_shot_url("http://10.0.0.2:8080/video") == "http://10.0.0.2:8080/shot.jpg"
+    for bad in ("", "ftp://10.0.0.2", "http://"):
+        with pytest.raises(ValueError):
+            ip_webcam_base(bad)
+
+
+def test_grab_ip_webcam_photo_from_local_server():
+    """Serve /shot.jpg like IP Webcam does, from a local HTTP server."""
+    import http.server
+    import threading
+
+    import cv2
+    from chessvision.camera import grab_ip_webcam_photo
+
+    img = np.zeros((60, 80, 3), np.uint8)
+    img[:, 40:] = (0, 0, 255)
+    jpg = cv2.imencode(".jpg", img)[1].tobytes()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/shot.jpg":
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.end_headers()
+                self.wfile.write(jpg)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        got = grab_ip_webcam_photo(f"127.0.0.1:{server.server_port}")
+        assert got.shape == (60, 80, 3) and got[30, 70, 2] > 200
+    finally:
+        server.shutdown()
+    with pytest.raises(RuntimeError):
+        grab_ip_webcam_photo(f"127.0.0.1:{server.server_port}", timeout=1)

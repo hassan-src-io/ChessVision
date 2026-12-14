@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from chessvision.camera import grab_ip_webcam_photo, ip_webcam_video_url, open_camera, read_frame
 from chessvision.constants import CLASS_SYMBOLS, SYMBOL_TO_NAME
 from chessvision.detector import load_detector, torch_available
 from chessvision.engine import find_stockfish, recommend_move
@@ -99,7 +100,7 @@ with st.sidebar:
         st.warning("Stockfish not found - the built-in alpha-beta search will be used. "
                    "Set STOCKFISH_PATH or put the binary in ./engines/.")
     st.divider()
-    source = st.radio("Input", ["Sample scene", "Upload image", "Camera snapshot", "Live webcam (OpenCV)"]
+    source = st.radio("Input", ["Sample scene", "Upload image", "Camera snapshot", "Live camera (webcam or phone)"]
                       + (["Live webcam (WebRTC)"] if HAVE_WEBRTC else []))
     conf = st.slider("Confidence threshold", 0.05, 0.95, 0.35, 0.05)
     orient_label = st.selectbox("Board orientation", ["auto", "white at bottom (0°)", "white on right (90°)",
@@ -135,20 +136,40 @@ elif source == "Camera snapshot":
     snap = st.camera_input("Point the camera at the board (whole board in view, from above if possible)")
     if snap is not None:
         image = decode_upload(snap.getvalue())
-elif source == "Live webcam (OpenCV)":
-    cam_index = st.number_input("Camera index", 0, 8, 0)
-    run = st.toggle("Live preview (switch off to analyse the last frame)")
+elif source == "Live camera (webcam or phone)":
+    kind = st.radio("Camera", ["Laptop webcam", "Phone (IP Webcam app)"], horizontal=True)
+    video_src = None
+    if kind == "Laptop webcam":
+        video_src = int(st.number_input("Camera index", 0, 8, 0))
+    else:
+        st.caption("On the phone: open **IP Webcam**, tap *Start server*, and type the address it shows. "
+                   "The phone and this computer must be on the same Wi-Fi.")
+        addr = st.text_input("Phone address", st.session_state.get("ip_addr", ""),
+                             placeholder="192.168.1.5:8080")
+        st.session_state.ip_addr = addr
+        if addr.strip():
+            try:
+                video_src = ip_webcam_video_url(addr)
+            except ValueError as exc:
+                st.error(str(exc))
+            if video_src and st.button("Take photo (full resolution)", type="primary"):
+                try:
+                    st.session_state.last_frame = grab_ip_webcam_photo(addr)
+                except RuntimeError as exc:
+                    st.error(str(exc))
+    run = st.toggle("Live preview (switch off to analyse the last frame)", disabled=video_src is None)
     placeholder = st.empty()
-    if run:
-        cap = cv2.VideoCapture(int(cam_index))
-        if not cap.isOpened():
-            st.error("Could not open the camera.")
+    if run and video_src is not None:
+        try:
+            cap = open_camera(video_src)
+        except RuntimeError as exc:
+            st.error(f"{exc}. Check the camera index, or that IP Webcam is running at that address.")
         else:
             from chessvision.board_detection import find_board_corners
             try:
                 while run:
-                    ok, frame = cap.read()
-                    if not ok:
+                    frame = read_frame(cap)
+                    if frame is None:
                         st.error("Camera read failed.")
                         break
                     st.session_state.last_frame = frame
