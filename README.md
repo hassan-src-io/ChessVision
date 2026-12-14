@@ -42,7 +42,7 @@ To use the phone without the dashboard, run
 `.venv\Scripts\python -m chessvision.camera 192.168.1.5:8080`, which opens a plain viewer window.
 Press `q` to quit. Pass `0` instead of an address to use the laptop webcam.
 
-A trained model (`models/square_mlp.npz`) is included. To rebuild everything from scratch:
+Two trained models are included: `models/square_mlp.npz` (the default) and `models/chessvision_yolo.onnx`. To rebuild everything from scratch:
 
 ```powershell
 .venv\Scripts\python scripts\generate_dataset.py --out data\synth
@@ -64,15 +64,18 @@ Without Stockfish, the app falls back to the built-in alpha-beta search and says
 
 ### YOLO detector
 
-`scripts/train.py` trains a YOLOv8 detector with Ultralytics on the same synthetic data, or on any
-YOLO-format dataset. `scripts/export_onnx.py` exports it to ONNX, and the app runs ONNX models through
-OpenCV DNN, so no PyTorch is needed at run time. When `models/chessvision_yolo.onnx` (or a `.pt` file
-with PyTorch available) is present, the app uses it automatically.
+A YOLOv8n detector was trained on Colab's free T4 GPU (50 epochs, about 30 minutes) and is included as
+`models/chessvision_yolo.onnx`. The app runs it through OpenCV DNN, so no PyTorch is needed at run time.
+Choose it under **Piece detector** in the sidebar. The square classifier stays the default because it
+scores better on our test set (see Results).
+
+To retrain: follow `scripts/colab_train_yolo.md`. In short, `scripts/train.py` trains with Ultralytics on
+the synthetic data (or any YOLO-format dataset) and `scripts/export_onnx.py` exports to ONNX.
 
 > **Note on this machine.** Windows Application Control blocks the PyTorch DLLs, as well as
-> scikit-learn and PyAV, on the development laptop. That is why the project ships a second learned
-> detector that needs only NumPy and OpenCV: hand-written HOG features plus an MLP written in NumPy.
-> Train YOLO on Colab or another PC with `scripts/colab_train_yolo.md`.
+> scikit-learn and PyAV, on the development laptop. That is why the project also ships a learned
+> detector that needs only NumPy and OpenCV: hand-written HOG features plus an MLP written in NumPy,
+> and why YOLO is trained on Colab.
 
 ## Project layout
 
@@ -95,15 +98,17 @@ chessvision/
   synth.py                  synthetic board/scene renderer for training and testing
   pipeline.py               end-to-end image -> FEN, drawing helpers
 scripts/                    dataset generation, training (MLP and YOLO), ONNX export, evaluation, benchmarks
-tests/                      pytest suite (67 tests)
+tests/                      pytest suite (68 tests)
 docs/ALGORITHMS.md          how each algorithm works and its complexity
-docs/results.json           evaluation metrics
+docs/results*.json          evaluation metrics (classifier, YOLO here, YOLO on Colab)
 docs/search_benchmark.md    BFS / DFS / Greedy comparison
 ```
 
 ## Results
 
-Evaluated with `scripts/evaluate.py` on held-out synthetic data (separate seeds), using the detector **Square classifier (HOG + NumPy MLP)**:
+Evaluated with `scripts/evaluate.py` on held-out synthetic data (separate seeds).
+
+**Square classifier (HOG + NumPy MLP)**, the default detector:
 
 | Metric | Rectified test boards (300) | Camera-like scenes, end to end (200) |
 |---|---|---|
@@ -115,10 +120,29 @@ Evaluated with `scripts/evaluate.py` on held-out synthetic data (separate seeds)
 | Board located (corner error < 2%) | n/a | 0.955 (median error 1.14%) |
 | Board localisation time | n/a | 221.5 ms |
 
-* Auto-orientation is correct on **79%** of the test boards, which use all four orientations and include random piece scatters.
-* Per-class precision and recall are in `docs/results.json`.
+**YOLOv8n (ONNX)**, trained on Colab. Its glyphs come from free Linux fonts (DejaVu, FreeFont,
+Noto Sans Symbols 2 and others), so it was tested twice:
+
+| Metric | Colab test set (same fonts as training) | This PC's test set (Windows fonts, never seen) |
+|---|---|---|
+| Piece precision, rectified / scenes | 0.999 / 0.982 | 0.838 / 0.821 |
+| Piece recall, rectified / scenes | 1.000 / 0.965 | 0.832 / 0.804 |
+| Per-square accuracy, rectified / scenes | 1.000 / 0.986 | 0.954 / 0.942 |
+| Exact-board accuracy, rectified / scenes | 0.983 / 0.940 | 0.130 / 0.170 |
+
+* With the fonts it was trained on, YOLO is the most accurate detector: 98% of boards exactly right,
+  against 91% for the classifier. On piece styles it has never seen, it drops sharply. Its most common
+  mistake is reading pawns as bishops. An earlier run trained on one font only reached 0.50 precision
+  on the unseen fonts, so more drawing styles clearly help. That is also why real photos of 3-D pieces
+  would need real training photos.
+* The classifier's numbers are on the Windows fonts it was trained on, so the two tables are not a
+  like-for-like contest.
+* Auto-orientation is correct on **79%** of the test boards, which use all four orientations and include
+  random piece scatters.
+* Metric files: `docs/results.json` (classifier), `docs/results_yolo.json` (YOLO on this PC) and
+  `docs/results_yolo_colab.json` (YOLO on Colab). The app's **Metrics** tab shows all three.
 * The search comparison is in [`docs/search_benchmark.md`](docs/search_benchmark.md).
-* The test suite has 67 pytest tests (`python -m pytest`).
+* The test suite has 68 pytest tests (`python -m pytest`).
 
 These numbers measure synthetic 2-D boards. They are **not** a claim about photos of physical 3-D pieces (see the limitations below).
 

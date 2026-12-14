@@ -39,9 +39,12 @@ frame on the laptop CPU.
 
 | Back-end | Model | When it is used |
 |---|---|---|
-| `YoloOnnxDetector` | YOLOv8n trained with Ultralytics, exported to ONNX, run with OpenCV DNN, NMS via `cv2.dnn.NMSBoxes` | `models/chessvision_yolo.onnx` exists |
-| `UltralyticsDetector` | the same model as a `.pt` file | `models/chessvision_yolo.pt` exists and PyTorch loads |
-| `SquareClassifierDetector` | per-square classifier: hand-written HOG + MLP in NumPy | always available |
+| `SquareClassifierDetector` | per-square classifier: hand-written HOG + MLP in NumPy | default |
+| `YoloOnnxDetector` | YOLOv8n trained with Ultralytics on Colab, exported to ONNX, run with OpenCV DNN, NMS via `cv2.dnn.NMSBoxes` | chosen in the sidebar |
+| `UltralyticsDetector` | the same model as a `.pt` file | chosen in the sidebar, if `models/chessvision_yolo.pt` exists and PyTorch loads |
+
+The classifier is the default because it scores best on the project's test set. YOLO is far more
+accurate on the glyph fonts it was trained on, but generalises poorly to unseen ones (see the README).
 
 **Square classifier.** The rectified board is cut into 64 cells. Each cell is described by 1061 features:
 
@@ -130,7 +133,8 @@ Training data is rendered, so labels are exact and unlimited:
 
 * **Positions.** 55% come from random legal games (captures favoured, so material thins out
   realistically). 45% are random scatters with both kings.
-* **Pieces.** Pieces are chess glyphs from two installed fonts in three styles: filled ivory with a dark
+* **Pieces.** Pieces are chess glyphs from the installed fonts that really draw them (two on Windows;
+  DejaVu, FreeFont, Noto Sans Symbols 2 and others on Linux/Colab), in three styles: filled ivory with a dark
   stroke, diagram outline, and filled black. The label is the glyph's *ink* bounding box.
 * **Boards.** Eight colour palettes with jitter, optional grid lines and coordinate labels, and all four
   orientations, with the light/dark pattern following real chess squares.

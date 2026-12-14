@@ -1,12 +1,13 @@
 """Piece detectors. All return a list of :class:`Detection` sorted by confidence.
 
-Back-ends, tried in this order by :func:`load_detector`:
+Back-ends (``kind`` names in brackets):
 
-1. ``YoloOnnxDetector`` - YOLOv8 exported to ONNX, run with OpenCV DNN
-   (no PyTorch needed at run time).
-2. ``UltralyticsDetector`` - the trained ``.pt`` weights via Ultralytics.
-3. ``SquareClassifierDetector`` - classifies each of the 64 squares with the
-   NumPy MLP (works where PyTorch cannot be loaded).
+* ``SquareClassifierDetector`` [mlp] - classifies each of the 64 squares with
+  the NumPy MLP (works where PyTorch cannot be loaded). Default: it scores best
+  on this project's evaluation set (see docs/results*.json).
+* ``YoloOnnxDetector`` [onnx] - YOLOv8 exported to ONNX, run with OpenCV DNN
+  (no PyTorch needed at run time).
+* ``UltralyticsDetector`` [pt] - the trained ``.pt`` weights via Ultralytics.
 """
 
 from __future__ import annotations
@@ -144,12 +145,25 @@ def torch_available() -> bool:
         return False
 
 
+DETECTOR_KINDS = {"mlp": "Square classifier (HOG + NumPy MLP)",
+                  "onnx": "YOLOv8 (ONNX via OpenCV DNN)",
+                  "pt": "YOLOv8 (Ultralytics)"}
+DEFAULT_ORDER = ["mlp", "onnx", "pt"]
+
+
+def available_detectors() -> List[str]:
+    """Kinds whose model file is present in ./models, in default order."""
+    files = {"mlp": "square_mlp.npz", "onnx": "chessvision_yolo.onnx", "pt": "chessvision_yolo.pt"}
+    return [k for k in DEFAULT_ORDER
+            if os.path.exists(os.path.join(MODELS, files[k])) and (k != "pt" or torch_available())]
+
+
 def load_detector(prefer: Optional[str] = None) -> Optional[BaseDetector]:
-    """Load the best available detector from ./models (or None)."""
+    """Load ``prefer`` if possible, else the first available detector (or None)."""
     onnx = os.path.join(MODELS, "chessvision_yolo.onnx")
     pt = os.path.join(MODELS, "chessvision_yolo.pt")
     mlp = os.path.join(MODELS, "square_mlp.npz")
-    order = ["onnx", "pt", "mlp"]
+    order = list(DEFAULT_ORDER)
     if prefer in order:
         order.remove(prefer)
         order.insert(0, prefer)

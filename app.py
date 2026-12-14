@@ -19,7 +19,7 @@ import streamlit as st
 
 from chessvision.camera import grab_ip_webcam_photo, ip_webcam_video_url, open_camera, read_frame
 from chessvision.constants import CLASS_SYMBOLS, SYMBOL_TO_NAME
-from chessvision.detector import load_detector, torch_available
+from chessvision.detector import DETECTOR_KINDS, available_detectors, load_detector, torch_available
 from chessvision.engine import find_stockfish, recommend_move
 from chessvision.fen import (PositionMeta, board_to_fen, board_to_placement, placement_to_board,
                              plausible_castling, square_to_rc)
@@ -40,8 +40,8 @@ except Exception:
 
 # ------------------------------------------------------------------ helpers
 @st.cache_resource
-def get_detector():
-    return load_detector()
+def get_detector(kind: str | None = None):
+    return load_detector(kind)
 
 
 def to_rgb(img: np.ndarray) -> np.ndarray:
@@ -82,12 +82,16 @@ for key, default in {"placement": "8/8/8/8/8/8/8/8", "source": "", "result": Non
                      "move": None, "castling": "-", "last_frame": None}.items():
     st.session_state.setdefault(key, default)
 
-detector = get_detector()
+kinds = available_detectors()
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
     st.title("♞ ChessVision")
     st.caption("Chessboard recognition, FEN generation and move prediction")
+    kind = (st.selectbox("Piece detector", kinds, format_func=DETECTOR_KINDS.get,
+                         help="The square classifier scores best on our test set; YOLO is trained on Colab.")
+            if len(kinds) > 1 else None)
+    detector = get_detector(kind)
     if detector is None:
         st.error("No trained model found in ./models. Run `python scripts/train_square_classifier.py` "
                  "(or train YOLO) first.")
@@ -206,7 +210,7 @@ if manual and image is not None:
 # ------------------------------------------------------------------ recognition
 st.header("2 · Recognise")
 if image is not None and detector is not None:
-    img_key = (hash(image.tobytes()), conf, orientation, rectified,
+    img_key = (hash(image.tobytes()), detector.name, conf, orientation, rectified,
                None if corners is None else corners.tobytes())
     clicked = st.button("Detect board and pieces", type="primary")
     if clicked or st.session_state.get("img_key") != img_key:
@@ -352,7 +356,12 @@ with tab_search:
                    "informative, but not optimal.")
 
 with tab_metrics:
-    path = os.path.join(ROOT, "docs", "results.json")
+    result_files = {"Square classifier": "results.json",
+                    "YOLOv8, on this PC's test set (fonts unseen in training)": "results_yolo.json",
+                    "YOLOv8, on Colab's test set": "results_yolo_colab.json"}
+    result_files = {k: v for k, v in result_files.items() if os.path.exists(os.path.join(ROOT, "docs", v))}
+    which = st.radio("Evaluation", list(result_files), horizontal=True) if result_files else None
+    path = os.path.join(ROOT, "docs", result_files[which]) if which else ""
     if os.path.exists(path):
         with open(path) as fh:
             results = json.load(fh)

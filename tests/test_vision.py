@@ -153,3 +153,11 @@ def test_grab_ip_webcam_photo_from_local_server():
         server.shutdown()
     with pytest.raises(RuntimeError):
         grab_ip_webcam_photo(f"127.0.0.1:{server.server_port}", timeout=1)
+
+
+def test_available_detectors_default_first():
+    from chessvision.detector import DEFAULT_ORDER, available_detectors, load_detector
+    kinds = available_detectors()
+    assert kinds == [k for k in DEFAULT_ORDER if k in kinds]
+    if kinds:
+        assert load_detector() is not None
