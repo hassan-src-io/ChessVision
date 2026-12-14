@@ -79,15 +79,17 @@ def main() -> None:
         sys.exit("No photo detector in ./models (models/chessvision_yolo_photo.onnx).")
     with open(os.path.join(args.data, "meta_test.json"), encoding="utf8") as fh:
         meta = json.load(fh)
-    if args.gt_corners:
-        meta = [m for m in meta if m.get("corners")]
-    rng = np.random.default_rng(0)
-    if len(meta) > args.limit:      # spread the sample over all test games
-        meta = [meta[i] for i in sorted(rng.choice(len(meta), args.limit, replace=False))]
     images_root = args.images
     if images_root is None:
         with open(os.path.join(args.data, "source.json"), encoding="utf8") as fh:
             images_root = json.load(fh)["chessred_root"]
+    if args.gt_corners:
+        meta = [m for m in meta if m.get("corners")]
+    # Only photos that were downloaded (the full test split is 2,129 photos).
+    meta = [m for m in meta if os.path.exists(os.path.join(images_root, m["image"]))]
+    rng = np.random.default_rng(0)
+    if len(meta) > args.limit:      # spread the sample over all test games
+        meta = [meta[i] for i in sorted(rng.choice(len(meta), args.limit, replace=False))]
 
     auto_rows, set_rows, times, found = [], [], [], 0
     for i, m in enumerate(meta):
