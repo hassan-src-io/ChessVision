@@ -161,3 +161,29 @@ def test_available_detectors_default_first():
     assert kinds == [k for k in DEFAULT_ORDER if k in kinds]
     if kinds:
         assert load_detector() is not None
+
+
+def test_letterbox_roundtrip():
+    from chessvision.detector import letterbox, yolo_postprocess
+    img = np.zeros((300, 600, 3), np.uint8)
+    padded, s, (px, py) = letterbox(img, 416)
+    assert padded.shape == (416, 416, 3) and px == 0 and py > 0
+    # A box centred at photo (300, 150), 60x60, expressed in model coordinates.
+    out = np.zeros((1, 16, 1), np.float32)
+    out[0, :4, 0] = [300 * s + px, 150 * s + py, 60 * s, 60 * s]; out[0, 4, 0] = 0.9
+    (d,) = yolo_postprocess(out, 0, 0, 416, scale=s, pad=(px, py))
+    assert np.allclose(d.box, (270, 120, 330, 180), atol=1e-3)
+
+
+def test_photo_base_anchor_projects_onto_square():
+    from chessvision.board_detection import warp_board
+    from chessvision.square_mapping import base_anchor, pixel_to_square, project_points
+    # A board photographed at an angle: the far edge (rank 8) is narrower.
+    corners = np.array([[200, 100], [600, 100], [700, 500], [100, 500]], np.float32)
+    _, H = warp_board(np.zeros((600, 800, 3), np.uint8), corners, 640)
+    # A tall piece standing near the camera-side edge, file d: its box rises far above its square.
+    box = (340, 300, 390, 490)
+    (x, y), = project_points([base_anchor(box)], H)
+    (cx, cy), = project_points([((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)], H)
+    assert pixel_to_square(x, y, 640) == "d1"
+    assert pixel_to_square(cx, cy, 640) != "d1"     # the box centre would put it on the wrong rank

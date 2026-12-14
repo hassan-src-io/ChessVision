@@ -9,10 +9,10 @@ from typing import Dict, List, Optional, Union
 import cv2
 import numpy as np
 
-from .board_detection import detect_and_warp, light_square_parity
+from .board_detection import detect_and_warp, light_square_parity, warp_board
 from .detector import BaseDetector, Detection
 from .fen import BoardMatrix, board_to_placement, square_name
-from .square_mapping import build_board, cell_to_matrix, guess_orientation
+from .square_mapping import base_anchor, build_board, cell_to_matrix, guess_orientation, project_points
 
 
 @dataclass
@@ -28,6 +28,7 @@ class PipelineResult:
     orientation: int = 0
     placement: str = ""
     timings_ms: Dict[str, float] = field(default_factory=dict)
+    photo_detections: List[Detection] = field(default_factory=list)   # boxes in the raw photo
 
 
 def analyze(image: np.ndarray, detector: BaseDetector, *, corners: Optional[np.ndarray] = None,
@@ -46,7 +47,18 @@ def analyze(image: np.ndarray, detector: BaseDetector, *, corners: Optional[np.n
     timings["board_detection"] = (time.perf_counter() - t0) * 1000
 
     t1 = time.perf_counter()
-    dets = detector.detect(warped, conf=conf)
+    photo_dets: List[Detection] = []
+    anchors = None
+    if detector.input == "photo" and not rectified:
+        # 3-D pieces: detect in the photo, then project each piece's base onto the board.
+        _, H = warp_board(image, corners, size)
+        photo_dets = detector.detect(image, conf=conf)
+        anchors = project_points([base_anchor(d.box) for d in photo_dets], H)
+        r = size / 32.0
+        dets = [Detection(d.symbol, d.confidence, (x - r, y - r, x + r, y + r))
+                for d, (x, y) in zip(photo_dets, anchors)]
+    else:
+        dets = detector.detect(warped, conf=conf)
     timings["piece_detection"] = (time.perf_counter() - t1) * 1000
 
     if orientation == "auto":
@@ -56,7 +68,7 @@ def analyze(image: np.ndarray, detector: BaseDetector, *, corners: Optional[np.n
     board, table, conflicts = build_board(dets, size, orient, min_conf=conf)
     timings["total"] = (time.perf_counter() - t0) * 1000
     return PipelineResult(True, "", corners, warped, dets, board, table, conflicts, orient,
-                          board_to_placement(board), timings)
+                          board_to_placement(board), timings, photo_dets)
 
 
 # ------------------------------------------------------------------- drawing
@@ -73,6 +85,19 @@ def draw_corners(image: np.ndarray, corners: np.ndarray) -> np.ndarray:
         cv2.circle(out, (int(x), int(y)), 3 * t, (0, 0, 255), -1)
         cv2.putText(out, label, (int(x) + 6, int(y) - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.4 * t,
                     (0, 0, 255), max(1, t // 2))
+    return out
+
+
+def draw_detections(image: np.ndarray, dets: List[Detection]) -> np.ndarray:
+    """Draw piece boxes on the raw photo (used by the photo detector)."""
+    out = image.copy()
+    t = max(2, image.shape[1] // 400)
+    for d in dets:
+        x1, y1, x2, y2 = (int(v) for v in d.box)
+        color = _WHITE_COLOR if d.symbol.isupper() else _BLACK_COLOR
+        cv2.rectangle(out, (x1, y1), (x2, y2), color, t)
+        cv2.putText(out, f"{d.symbol} {d.confidence:.2f}", (x1 + 2, max(12, y1 - 4)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.35 * t, color, max(1, t // 2), cv2.LINE_AA)
     return out
 
 

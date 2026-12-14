@@ -23,7 +23,7 @@ from chessvision.detector import DETECTOR_KINDS, available_detectors, load_detec
 from chessvision.engine import find_stockfish, recommend_move
 from chessvision.fen import (PositionMeta, board_to_fen, board_to_placement, placement_to_board,
                              plausible_castling, square_to_rc)
-from chessvision.pipeline import analyze, annotate, draw_corners
+from chessvision.pipeline import analyze, annotate, draw_corners, draw_detections
 from chessvision.search import compare
 from chessvision.synth import random_position, render_board, render_scene
 from chessvision.validation import game_state, validate_fen
@@ -227,11 +227,15 @@ if image is not None and detector is not None:
         else:
             c1, c2 = st.columns(2)
             with c1:
-                st.image(to_rgb(draw_corners(image, res.corners)), caption="Detected board outline",
-                         width="stretch")
+                outline = draw_corners(image, res.corners)
+                if res.photo_detections:
+                    outline = draw_detections(outline, res.photo_detections)
+                st.image(to_rgb(outline), width="stretch",
+                         caption="Board outline and pieces" if res.photo_detections else "Detected board outline")
             with c2:
                 st.image(to_rgb(annotate(res.warped, res.detections, res.orientation)),
-                         caption=f"Rectified board · orientation {res.orientation}°", width="stretch")
+                         caption=f"Rectified board · orientation {res.orientation}°"
+                         + (" · dots = projected piece bases" if res.photo_detections else ""), width="stretch")
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Pieces", len(res.table))
             m2.metric("Mean confidence",

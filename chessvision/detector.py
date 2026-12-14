@@ -8,10 +8,14 @@ Back-ends (``kind`` names in brackets):
 * ``YoloOnnxDetector`` [onnx] - YOLOv8 exported to ONNX, run with OpenCV DNN
   (no PyTorch needed at run time).
 * ``UltralyticsDetector`` [pt] - the trained ``.pt`` weights via Ultralytics.
+* ``YoloOnnxDetector`` [photo] - YOLOv8 trained on real phone photos of 3-D
+  pieces (ChessReD). It runs on the *whole photo* (``input == "photo"``); the
+  pipeline then projects each piece's base onto the board.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from dataclasses import dataclass
@@ -50,6 +54,7 @@ def rank_detections(dets: Sequence[Detection]) -> List[Detection]:
 
 class BaseDetector:
     name = "base"
+    input = "board"          # "board": runs on the rectified board; "photo": on the raw photo
     last_inference_ms: float = 0.0
 
     def detect(self, warped: np.ndarray, conf: float = 0.25) -> List[Detection]:
@@ -59,31 +64,60 @@ class BaseDetector:
 class YoloOnnxDetector(BaseDetector):
     name = "YOLOv8 (ONNX via OpenCV DNN)"
 
-    def __init__(self, path: str, imgsz: int = 416) -> None:
+    def __init__(self, path: str, imgsz: int = 416, input: str = "board", name: Optional[str] = None) -> None:
         self.net = cv2.dnn.readNetFromONNX(path)
         self.imgsz = imgsz
+        self.input = input
+        if name:
+            self.name = name
 
-    def detect(self, warped: np.ndarray, conf: float = 0.25, iou: float = 0.5) -> List[Detection]:
+    def detect(self, image: np.ndarray, conf: float = 0.25, iou: float = 0.5) -> List[Detection]:
         t0 = time.perf_counter()
-        h, w = warped.shape[:2]
-        blob = cv2.dnn.blobFromImage(warped, 1 / 255.0, (self.imgsz, self.imgsz), swapRB=True, crop=False)
+        padded, scale, pad = letterbox(image, self.imgsz)
+        blob = cv2.dnn.blobFromImage(padded, 1 / 255.0, (self.imgsz, self.imgsz), swapRB=True, crop=False)
         self.net.setInput(blob)
-        dets = yolo_postprocess(self.net.forward(), w, h, self.imgsz, conf, iou)
+        dets = yolo_postprocess(self.net.forward(), 0, 0, self.imgsz, conf, iou, scale=scale, pad=pad)
         self.last_inference_ms = (time.perf_counter() - t0) * 1000
         return dets
 
 
+def letterbox(image: np.ndarray, imgsz: int) -> Tuple[np.ndarray, float, Tuple[float, float]]:
+    """Resize keeping the aspect ratio and pad to a square (grey 114, as Ultralytics does).
+
+    Returns the padded image, the scale factor and the (x, y) padding, so
+    model coordinates map back with ``(v - pad) / scale``.
+    """
+    h, w = image.shape[:2]
+    s = imgsz / max(h, w)
+    nw, nh = int(round(w * s)), int(round(h * s))
+    resized = cv2.resize(image, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    px, py = (imgsz - nw) / 2.0, (imgsz - nh) / 2.0
+    top, left = int(round(py - 0.1)), int(round(px - 0.1))
+    out = cv2.copyMakeBorder(resized, top, imgsz - nh - top, left, imgsz - nw - left,
+                             cv2.BORDER_CONSTANT, value=(114, 114, 114))
+    return out, s, (float(left), float(top))
+
+
 def yolo_postprocess(out: np.ndarray, w: int, h: int, imgsz: int, conf: float = 0.25,
-                     iou: float = 0.5) -> List[Detection]:
-    """Decode a YOLOv8 output tensor of shape (1, 4 + nc, N) into detections."""
+                     iou: float = 0.5, scale: Optional[float] = None,
+                     pad: Tuple[float, float] = (0.0, 0.0)) -> List[Detection]:
+    """Decode a YOLOv8 output tensor of shape (1, 4 + nc, N) into detections.
+
+    Without ``scale`` the input was stretched from ``w`` x ``h`` to ``imgsz``;
+    with it, the input was letterboxed (see :func:`letterbox`).
+    """
     preds = np.squeeze(out, 0).T        # (N, 4 + nc): cx, cy, w, h, class scores
     scores = preds[:, 4:]
     cls = scores.argmax(axis=1)
     confs = scores[np.arange(len(cls)), cls]
     keep = confs >= conf
     preds, cls, confs = preds[keep], cls[keep], confs[keep]
-    sx, sy = w / imgsz, h / imgsz
-    boxes = [[float((cx - bw / 2) * sx), float((cy - bh / 2) * sy), float(bw * sx), float(bh * sy)]
+    if scale is None:
+        sx, sy, ox, oy = w / imgsz, h / imgsz, 0.0, 0.0
+    else:
+        sx = sy = 1.0 / scale
+        ox, oy = pad
+    boxes = [[float((cx - bw / 2 - ox) * sx), float((cy - bh / 2 - oy) * sy), float(bw * sx), float(bh * sy)]
              for cx, cy, bw, bh in preds[:, :4]]
     idx = cv2.dnn.NMSBoxes(boxes, confs.tolist(), conf, iou) if boxes else []
     dets = []
@@ -146,35 +180,49 @@ def torch_available() -> bool:
 
 
 DETECTOR_KINDS = {"mlp": "Square classifier (HOG + NumPy MLP)",
-                  "onnx": "YOLOv8 (ONNX via OpenCV DNN)",
+                  "photo": "YOLOv8 for real 3-D pieces (phone photos)",
+                  "onnx": "YOLOv8 for 2-D diagrams (ONNX)",
                   "pt": "YOLOv8 (Ultralytics)"}
-DEFAULT_ORDER = ["mlp", "onnx", "pt"]
+DEFAULT_ORDER = ["mlp", "photo", "onnx", "pt"]
+MODEL_FILES = {"mlp": "square_mlp.npz", "photo": "chessvision_yolo_photo.onnx",
+               "onnx": "chessvision_yolo.onnx", "pt": "chessvision_yolo.pt"}
+
+
+def _sidecar(path: str) -> dict:
+    """Optional JSON next to a model (e.g. {"imgsz": 640, "input": "photo"})."""
+    meta = os.path.splitext(path)[0] + ".json"
+    if os.path.exists(meta):
+        with open(meta, encoding="utf8") as fh:
+            return json.load(fh)
+    return {}
 
 
 def available_detectors() -> List[str]:
     """Kinds whose model file is present in ./models, in default order."""
-    files = {"mlp": "square_mlp.npz", "onnx": "chessvision_yolo.onnx", "pt": "chessvision_yolo.pt"}
     return [k for k in DEFAULT_ORDER
-            if os.path.exists(os.path.join(MODELS, files[k])) and (k != "pt" or torch_available())]
+            if os.path.exists(os.path.join(MODELS, MODEL_FILES[k])) and (k != "pt" or torch_available())]
 
 
 def load_detector(prefer: Optional[str] = None) -> Optional[BaseDetector]:
     """Load ``prefer`` if possible, else the first available detector (or None)."""
-    onnx = os.path.join(MODELS, "chessvision_yolo.onnx")
-    pt = os.path.join(MODELS, "chessvision_yolo.pt")
-    mlp = os.path.join(MODELS, "square_mlp.npz")
     order = list(DEFAULT_ORDER)
     if prefer in order:
         order.remove(prefer)
         order.insert(0, prefer)
     for kind in order:
+        path = os.path.join(MODELS, MODEL_FILES[kind])
+        if not os.path.exists(path):
+            continue
         try:
-            if kind == "onnx" and os.path.exists(onnx):
-                return YoloOnnxDetector(onnx)
-            if kind == "pt" and os.path.exists(pt) and torch_available():
-                return UltralyticsDetector(pt)
-            if kind == "mlp" and os.path.exists(mlp):
-                return SquareClassifierDetector(mlp)
+            if kind == "onnx":
+                return YoloOnnxDetector(path, name=DETECTOR_KINDS["onnx"], **_sidecar(path))
+            if kind == "photo":
+                meta = {"imgsz": 640, "input": "photo", **_sidecar(path)}
+                return YoloOnnxDetector(path, name=DETECTOR_KINDS["photo"], **meta)
+            if kind == "pt" and torch_available():
+                return UltralyticsDetector(path)
+            if kind == "mlp":
+                return SquareClassifierDetector(path)
         except Exception:
             continue
     return None

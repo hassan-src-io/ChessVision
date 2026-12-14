@@ -75,8 +75,34 @@ def detection_anchor(box: Sequence[float]) -> Tuple[float, float]:
     return (x1 + x2) / 2.0, (y1 + y2) / 2.0
 
 
+BASE_FRACTION = 0.2
+
+
+def base_anchor(box: Sequence[float], base_fraction: float = BASE_FRACTION) -> Tuple[float, float]:
+    """Where a 3-D piece stands, for a box drawn in an angled photo.
+
+    A standing piece's box rises above its square, so its centre usually falls
+    on the square *behind* it. The piece touches the board near the bottom of
+    the box: we take the bottom-centre, raised by ``base_fraction`` of the box
+    width (roughly the half-depth of the base seen at an angle).
+    """
+    x1, y1, x2, y2 = box
+    return (x1 + x2) / 2.0, y2 - base_fraction * (x2 - x1)
+
+
+def project_points(points: Sequence[Tuple[float, float]], H) -> List[Tuple[float, float]]:
+    """Map photo pixels to rectified-board pixels with the warp homography ``H``."""
+    import cv2
+    import numpy as np
+    if not len(points):
+        return []
+    pts = np.asarray(points, np.float32).reshape(-1, 1, 2)
+    return [tuple(map(float, p)) for p in cv2.perspectiveTransform(pts, np.asarray(H, np.float64)).reshape(-1, 2)]
+
+
 def build_board(detections: Sequence, size: float, orientation: int = 0,
-                min_conf: float = 0.0) -> Tuple[BoardMatrix, Dict[str, object], List[tuple]]:
+                min_conf: float = 0.0, anchors: Optional[Sequence[Tuple[float, float]]] = None
+                ) -> Tuple[BoardMatrix, Dict[str, object], List[tuple]]:
     """Place detections on the board.
 
     ``detections`` must already be sorted by confidence (highest first); a
@@ -88,10 +114,10 @@ def build_board(detections: Sequence, size: float, orientation: int = 0,
     board = empty_board()
     table: Dict[str, object] = {}
     conflicts: List[tuple] = []
-    for det in detections:
+    for i, det in enumerate(detections):
         if det.confidence < min_conf:
             continue
-        x, y = detection_anchor(det.box)
+        x, y = anchors[i] if anchors is not None else detection_anchor(det.box)
         cell = pixel_to_cell(x, y, size)
         if cell is None:
             continue
@@ -106,7 +132,8 @@ def build_board(detections: Sequence, size: float, orientation: int = 0,
 
 
 def guess_orientation(detections: Sequence, size: float,
-                      light_bottom_right: Optional[bool] = None) -> int:
+                      light_bottom_right: Optional[bool] = None,
+                      anchors: Optional[Sequence[Tuple[float, float]]] = None) -> int:
     """Best-effort guess of board orientation.
 
     1. Square colours: in a standard diagram the bottom-right square (h1) is
@@ -117,8 +144,8 @@ def guess_orientation(detections: Sequence, size: float,
        half and pick the side with the most white material.
     """
     score = {0: 0.0, 90: 0.0, 180: 0.0, 270: 0.0}
-    for det in detections:
-        x, y = detection_anchor(det.box)
+    for i, det in enumerate(detections):
+        x, y = anchors[i] if anchors is not None else detection_anchor(det.box)
         sign = 1.0 if det.symbol.isupper() else -1.0
         w = det.confidence
         score[0] += sign * w * (1 if y > size / 2 else -1)
