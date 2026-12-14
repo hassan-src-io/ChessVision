@@ -27,9 +27,21 @@ from .fen import BoardMatrix, board_to_placement, empty_board, placement_to_boar
 from .square_mapping import matrix_to_cell
 
 FONT_CANDIDATES = [
+    # Windows
     "C:/Windows/Fonts/seguisym.ttf",
     "C:/Windows/Fonts/msgothic.ttc",
+    # Linux (e.g. Colab): apt-get install fonts-dejavu-core fonts-freefont-ttf
+    #                     fonts-noto-core fonts-symbola
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSerifBold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf",
+    "/usr/share/fonts/truetype/symbola/Symbola.ttf",
+    # macOS
     "/System/Library/Fonts/Apple Symbols.ttf",
 ]
 
@@ -46,8 +58,18 @@ PALETTES = [
 ]
 
 
+def has_chess_glyphs(path: str) -> bool:
+    """True if the font really draws distinct chess glyphs (not the missing-glyph box)."""
+    try:
+        font = ImageFont.truetype(path, 40)
+        masks = [bytes(font.getmask(ch)) for ch in ("♚", "♛", "♟", "￿")]
+    except OSError:
+        return False
+    return bool(masks[0]) and len({masks[0], masks[1], masks[2]}) == 3 and masks[0] != masks[3]
+
+
 def available_fonts() -> List[str]:
-    return [f for f in FONT_CANDIDATES if os.path.exists(f)]
+    return [f for f in FONT_CANDIDATES if os.path.exists(f) and has_chess_glyphs(f)]
 
 
 @dataclass

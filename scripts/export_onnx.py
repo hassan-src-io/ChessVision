@@ -19,5 +19,6 @@ if __name__ == "__main__":
 
     out = YOLO(args.weights).export(format="onnx", imgsz=args.imgsz, opset=12, simplify=False, dynamic=False)
     dst = os.path.join(ROOT, "models", "chessvision_yolo.onnx")
-    shutil.copy(out, dst)
+    if os.path.abspath(out) != os.path.abspath(dst):  # Ultralytics may already write it there
+        shutil.copy(out, dst)
     print("ONNX model written to", dst)
