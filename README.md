@@ -69,6 +69,10 @@ A YOLOv8n detector was trained on Colab's free T4 GPU (50 epochs, about 30 minut
 Choose it under **Piece detector** in the sidebar. The square classifier stays the default because it
 scores better on our test set (see Results).
 
+A second YOLOv8n, `models/chessvision_yolo_photo.onnx`, reads **real 3-D pieces in phone photos**. It was
+trained on real photos from the ChessReD dataset and runs on the whole photo. Choose *YOLOv8 for real 3-D
+pieces (phone photos)* when you photograph a physical board (scores under Results).
+
 To retrain: follow `scripts/colab_train_yolo.md`. In short, `scripts/train.py` trains with Ultralytics on
 the synthetic data (or any YOLO-format dataset) and `scripts/export_onnx.py` exports to ONNX.
 
@@ -98,9 +102,9 @@ chessvision/
   synth.py                  synthetic board/scene renderer for training and testing
   pipeline.py               end-to-end image -> FEN, drawing helpers
 scripts/                    dataset generation, training (MLP and YOLO), ONNX export, evaluation, benchmarks
-tests/                      pytest suite (68 tests)
+tests/                      pytest suite (70 tests)
 docs/ALGORITHMS.md          how each algorithm works and its complexity
-docs/results*.json          evaluation metrics (classifier, YOLO here, YOLO on Colab)
+docs/results*.json          evaluation metrics (classifier, YOLO here, YOLO on Colab, YOLO on real photos)
 docs/search_benchmark.md    BFS / DFS / Greedy comparison
 ```
 
@@ -140,17 +144,41 @@ Noto Sans Symbols 2 and others), so it was tested twice:
 * Auto-orientation is correct on **79%** of the test boards, which use all four orientations and include
   random piece scatters.
 * Metric files: `docs/results.json` (classifier), `docs/results_yolo.json` (YOLO on this PC) and
-  `docs/results_yolo_colab.json` (YOLO on Colab). The app's **Metrics** tab shows all three.
+  `docs/results_yolo_colab.json` (YOLO on Colab). The app's **Metrics** tab shows these and the real-photo results.
 * The search comparison is in [`docs/search_benchmark.md`](docs/search_benchmark.md).
-* The test suite has 68 pytest tests (`python -m pytest`).
+* The test suite has 70 pytest tests (`python -m pytest`).
 
-These numbers measure synthetic 2-D boards. They are **not** a claim about photos of physical 3-D pieces (see the limitations below).
+These numbers measure synthetic 2-D boards. Real photos of 3-D pieces are measured separately below.
+
+**YOLOv8n for real 3-D pieces** (`models/chessvision_yolo_photo.onnx`), trained on Colab's T4 on the
+1,442 ChessReD2K training photos (50 epochs at 832 px, about 40 minutes). Tested end to end with
+`scripts/evaluate_photos.py` on 400 held-out ChessReD test photos: the board is found automatically,
+pieces are detected in the raw photo, and each piece's base is projected onto the board.
+
+| Metric (400 held-out phone photos) | Orientation found automatically | Orientation given |
+|---|---|---|
+| Piece precision | 0.961 | 0.969 |
+| Piece recall | 0.953 | 0.962 |
+| Per-square accuracy | 0.976 | 0.982 |
+| Exact-board accuracy | 0.875 | 0.897 |
+| Boards with at most 1 wrong square | 0.930 | 0.953 |
+| Mean wrong squares per board | 1.51 | 1.13 |
+
+* The board was found in 100% of the photos. A full photo took about 0.8 s on Colab's CPU.
+* During training, the detector reached 0.997 precision and 0.998 recall on the 330 validation photos
+  (mAP50 above 0.99), so the end-to-end losses above come mostly after detection: finding the board
+  corners and placing each piece's base on the right square. (Not yet broken down per cause.)
+* **Limit:** all ChessReD photos show the same chess set and room. Expect lower scores with a
+  different set, board or lighting; adding a few hundred labelled photos of your own set would help.
+* Metric file: `docs/results_photo.json` (also in the app's **Metrics** tab). Recipe:
+  `scripts/colab_train_yolo.md`.
 
 ## Known limitations
 
-* **Piece appearance.** The detector is trained on synthetic 2-D (diagram-style) pieces. It works on
-  screens, printed diagrams and flat boards. Physical 3-D Staunton pieces need a labelled photo dataset;
-  the YOLO training path accepts one without code changes.
+* **Piece appearance.** The square classifier and the first YOLO model are trained on synthetic 2-D
+  (diagram-style) pieces: screens, printed diagrams and flat boards. For physical 3-D pieces, choose
+  *YOLOv8 for real 3-D pieces (phone photos)*. It was trained on one chess set (ChessReD), so other sets
+  may need extra labelled photos; the YOLO training path accepts them without code changes.
 * **Board localisation.** It needs the whole board in view and a visible checker pattern. Heavy
   shadows or a board edge that blends into the table can still defeat it. For those cases, use the
   manual-corner option.

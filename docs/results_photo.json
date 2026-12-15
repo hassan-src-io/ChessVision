@@ -1,0 +1,27 @@
+{
+  "detector": "YOLOv8 for real 3-D pieces (phone photos)",
+  "conf": 0.35,
+  "corners": "detected",
+  "board_found_rate": 1.0,
+  "mean_total_ms": 815.7,
+  "orientation_auto": {
+    "boards": 400,
+    "piece_precision": 0.9607,
+    "piece_recall": 0.9532,
+    "f1": 0.957,
+    "per_square_accuracy": 0.9763,
+    "exact_board_accuracy": 0.875,
+    "at_most_1_error": 0.93,
+    "mean_square_errors": 1.51
+  },
+  "orientation_set": {
+    "boards": 400,
+    "piece_precision": 0.9694,
+    "piece_recall": 0.9618,
+    "f1": 0.9656,
+    "per_square_accuracy": 0.9823,
+    "exact_board_accuracy": 0.8975,
+    "at_most_1_error": 0.9525,
+    "mean_square_errors": 1.13
+  }
+}

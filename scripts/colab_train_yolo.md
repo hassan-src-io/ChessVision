@@ -14,19 +14,41 @@ Open https://colab.research.google.com, create a notebook and set
 real games. Its ChessReD2K subset has piece bounding boxes and board corners;
 every photo has the true position.
 
-1. Download, convert, train, export and evaluate in one cell (the YOLO model
-   learns from ChessReD2K; evaluation uses held-out test photos):
+The full image zip is 24.6 GB and too slow to fetch, and Colab's free GPU time
+is limited. So the work is split in two, with Google Drive in between:
+
+1. **Fetch the photos on a CPU runtime** (no GPU time used, about 20 minutes).
+   This pulls only the 2,478 photos needed (ChessReD2K plus 400 held-out test
+   photos), shrinks them to 1600 px and saves one 1.45 GB tar file to Drive:
 
    ```bash
-   !cd /content && rm -rf ChessVision && git clone -q https://github.com/hassan-src-io/ChessVision && pip -q install ultralytics python-chess && mkdir -p chessred && cd chessred && wget -q -O annotations.json https://data.4tu.nl/file/99b5c721-280b-450b-b058-b2900b69a90f/3cae6364-daca-4967-b426-1e4b68cdb64c && wget -q -O images.zip https://data.4tu.nl/file/99b5c721-280b-450b-b058-b2900b69a90f/6329e969-616e-48e3-b893-a0379d1c15ba && unzip -q images.zip && cd /content/ChessVision && python scripts/convert_chessred.py --root /content/chessred --out data/chessred && python scripts/train.py --data data/chessred/data.yaml --epochs 80 --imgsz 1024 --batch 16 --device 0 --model yolov8n.pt --workers 2 --name photo && python scripts/export_onnx.py --imgsz 1024 --photo --out models/chessvision_yolo_photo.onnx && python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json
+   from google.colab import drive; drive.mount('/content/drive')
+   !mkdir -p /content/chessred /content/drive/MyDrive/chessvision && cd /content/chessred && wget -q -O annotations.json https://data.4tu.nl/file/99b5c721-280b-450b-b058-b2900b69a90f/3cae6364-daca-4967-b426-1e4b68cdb64c && md5sum annotations.json
+   !pip -q install remotezip && cd /content && rm -rf ChessVision && git clone -q https://github.com/hassan-src-io/ChessVision && python ChessVision/scripts/fetch_chessred_subset.py --root /content/chessred
+   !cd /content/chessred && tar cf /content/drive/MyDrive/chessvision/chessred_subset.tar annotations.json images
    ```
 
-2. Download the model:
+   (`annotations.json` should have MD5 `d34bca5ad46ec7a8df96a1d3c36784f3`.)
 
-   ```python
-   !cd /content/ChessVision && zip -j photo_model.zip models/chessvision_yolo_photo.onnx models/chessvision_yolo_photo.json docs/results_photo.json
-   from google.colab import files; files.download("/content/ChessVision/photo_model.zip")
+2. **Train on a T4 GPU runtime** (about 45 minutes for 50 epochs at 832 px,
+   then about 6 minutes of evaluation). Training results go straight to Drive,
+   so a cut-off session can be resumed:
+
+   ```bash
+   from google.colab import drive; drive.mount('/content/drive')
+   !mkdir -p /content/chessred && tar xf /content/drive/MyDrive/chessvision/chessred_subset.tar -C /content/chessred
+   !cd /content && rm -rf ChessVision && git clone -q https://github.com/hassan-src-io/ChessVision && pip -q install ultralytics python-chess
+   !mkdir -p /content/drive/MyDrive/chessvision/runs && ln -s /content/drive/MyDrive/chessvision/runs /content/ChessVision/runs
+   !cd /content/ChessVision && python scripts/convert_chessred.py --root /content/chessred --out data/chessred && python scripts/train.py --data data/chessred/data.yaml --epochs 50 --imgsz 832 --batch 16 --device 0 --model yolov8n.pt --workers 2 --name photo && python scripts/export_onnx.py --imgsz 832 --photo --out models/chessvision_yolo_photo.onnx && python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json && zip -j photo_model.zip models/chessvision_yolo_photo.onnx models/chessvision_yolo_photo.json docs/results_photo.json && cp photo_model.zip /content/drive/MyDrive/chessvision/
    ```
+
+   Approve the Drive prompt quickly: the mount gives up after about a minute
+   (`ValueError: mount failed`); just run the cell again. If the session is
+   cut off mid-training, resume with
+   `from ultralytics import YOLO; YOLO('/content/drive/MyDrive/chessvision/runs/photo/weights/last.pt').train(resume=True)`.
+
+   Download `photo_model.zip` from Drive, or in Colab with
+   `from google.colab import files; files.download('/content/ChessVision/photo_model.zip')`.
 
 3. Put `chessvision_yolo_photo.onnx` and `.json` in `models/` and
    `results_photo.json` in `docs/`. The app lists it as

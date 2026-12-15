@@ -362,7 +362,8 @@ with tab_search:
 with tab_metrics:
     result_files = {"Square classifier": "results.json",
                     "YOLOv8, on this PC's test set (fonts unseen in training)": "results_yolo.json",
-                    "YOLOv8, on Colab's test set": "results_yolo_colab.json"}
+                    "YOLOv8, on Colab's test set": "results_yolo_colab.json",
+                    "YOLOv8 for real photos (ChessReD)": "results_photo.json"}
     result_files = {k: v for k, v in result_files.items() if os.path.exists(os.path.join(ROOT, "docs", v))}
     which = st.radio("Evaluation", list(result_files), horizontal=True) if result_files else None
     path = os.path.join(ROOT, "docs", result_files[which]) if which else ""
@@ -383,6 +384,21 @@ with tab_metrics:
                 cols[4].metric("Inference", f"{r['mean_inference_ms']} ms")
                 pc = pd.DataFrame(r["per_class"]).T.reset_index(names="class")
                 st.dataframe(pc, hide_index=True, width="stretch")
+        for key, title in [("orientation_auto", "Real photos, end to end (orientation found automatically)"),
+                           ("orientation_set", "Real photos, end to end (orientation given)")]:
+            if key in results:
+                r = results[key]
+                st.subheader(f"{title}: {r['boards']} held-out photos")
+                cols = st.columns(5)
+                cols[0].metric("Precision", f"{r['piece_precision']:.3f}")
+                cols[1].metric("Recall", f"{r['piece_recall']:.3f}")
+                cols[2].metric("Per-square acc.", f"{r['per_square_accuracy']:.3f}")
+                cols[3].metric("Exact-board acc.", f"{r['exact_board_accuracy']:.3f}")
+                cols[4].metric("At most 1 error", f"{r['at_most_1_error']:.3f}")
+        if "board_found_rate" in results:
+            st.caption(f"Board found in {results['board_found_rate']:.0%} of photos · "
+                       f"{results['mean_total_ms']} ms per photo on Colab's CPU · "
+                       f"confidence threshold {results['conf']}")
     else:
         st.info("Run `python scripts/evaluate.py` to produce metrics.")
     st.caption(f"PyTorch available: {torch_available()} · WebRTC available: {HAVE_WEBRTC}")
