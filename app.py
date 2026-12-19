@@ -88,8 +88,15 @@ kinds = available_detectors()
 with st.sidebar:
     st.title("♞ ChessVision")
     st.caption("Chessboard recognition, FEN generation and move prediction")
+    source = st.radio("Input", ["Sample scene", "Upload image", "Camera snapshot", "Live camera (webcam or phone)"]
+                      + (["Live webcam (WebRTC)"] if HAVE_WEBRTC else []))
+    # Sample scenes are flat drawings; photos and cameras normally show real pieces.
+    real_photo = source != "Sample scene"
     kind = (st.selectbox("Piece detector", kinds, format_func=DETECTOR_KINDS.get,
-                         help="The square classifier scores best on our test set; YOLO is trained on Colab.")
+                         index=kinds.index("photo") if real_photo and "photo" in kinds else 0,
+                         key="detector_photo" if real_photo else "detector_sample",
+                         help="Real boards need the 3-D pieces detector. For a screenshot or a printed diagram, "
+                              "choose the square classifier.")
             if len(kinds) > 1 else None)
     detector = get_detector(kind)
     if detector is None:
@@ -104,8 +111,6 @@ with st.sidebar:
         st.warning("Stockfish not found - the built-in alpha-beta search will be used. "
                    "Set STOCKFISH_PATH or put the binary in ./engines/.")
     st.divider()
-    source = st.radio("Input", ["Sample scene", "Upload image", "Camera snapshot", "Live camera (webcam or phone)"]
-                      + (["Live webcam (WebRTC)"] if HAVE_WEBRTC else []))
     conf = st.slider("Confidence threshold", 0.05, 0.95, 0.35, 0.05)
     orient_label = st.selectbox("Board orientation", ["auto", "white at bottom (0°)", "white on right (90°)",
                                                       "black at bottom (180°)", "white on left (270°)"])
@@ -137,7 +142,7 @@ elif source == "Upload image":
     if up is not None:
         image = decode_upload(up.getvalue())
 elif source == "Camera snapshot":
-    snap = st.camera_input("Point the camera at the board (whole board in view, from above if possible)")
+    snap = st.camera_input("Point the camera at the board: whole board in view, from about 45 degrees")
     if snap is not None:
         image = decode_upload(snap.getvalue())
 elif source == "Live camera (webcam or phone)":
@@ -242,6 +247,10 @@ if image is not None and detector is not None:
                       f"{np.mean([d.confidence for d in res.table.values()]):.2f}" if res.table else "-")
             m3.metric("Board detection", f"{res.timings_ms.get('board_detection', 0):.0f} ms")
             m4.metric("Piece detection", f"{res.timings_ms.get('piece_detection', 0):.0f} ms")
+            if orientation == "auto" and res.photo_detections:
+                side_seen = {0: "at the bottom", 90: "on the right", 180: "at the top", 270: "on the left"}
+                st.info(f"The app guessed that White's side is **{side_seen[res.orientation]}** of the photo. "
+                        "If that is wrong, set **Board orientation** in the sidebar.")
             for sq, d in res.table.items():
                 if d.corrected_from:
                     st.warning(f"{sq} looked like a second {SYMBOL_TO_NAME[d.corrected_from].replace('_', ' ')}, so it "

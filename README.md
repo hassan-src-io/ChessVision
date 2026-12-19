@@ -28,8 +28,8 @@ webcam preview.
 
 ### Phone camera (IP Webcam)
 
-You can use an Android phone as the camera, which usually gives a sharper, steadier top-down shot
-than a laptop webcam:
+You can use an Android phone as the camera, which usually gives a sharper, steadier shot
+than a laptop webcam. For real pieces, hold it at about 45 degrees rather than straight above:
 
 1. Install **IP Webcam** on the phone, open it and tap **Start server**.
 2. Connect the phone and the computer to the same Wi-Fi network.
@@ -42,7 +42,8 @@ To use the phone without the dashboard, run
 `.venv\Scripts\python -m chessvision.camera 192.168.1.5:8080`, which opens a plain viewer window.
 Press `q` to quit. Pass `0` instead of an address to use the laptop webcam.
 
-Two trained models are included: `models/square_mlp.npz` (the default) and `models/chessvision_yolo.onnx`. To rebuild everything from scratch:
+Three trained models are included: `models/square_mlp.npz` and `models/chessvision_yolo.onnx` for flat
+boards, and `models/chessvision_yolo_photo.onnx` for real pieces. To rebuild everything from scratch:
 
 ```powershell
 .venv\Scripts\python scripts\generate_dataset.py --out data\synth
@@ -66,12 +67,13 @@ Without Stockfish, the app falls back to the built-in alpha-beta search and says
 
 A YOLOv8n detector was trained on Colab's free T4 GPU (50 epochs, about 30 minutes) and is included as
 `models/chessvision_yolo.onnx`. The app runs it through OpenCV DNN, so no PyTorch is needed at run time.
-Choose it under **Piece detector** in the sidebar. The square classifier stays the default because it
-scores better on our test set (see Results).
+Choose it under **Piece detector** in the sidebar. The square classifier stays the default for flat boards
+because it scores better on our test set (see Results).
 
 A second YOLOv8n, `models/chessvision_yolo_photo.onnx`, reads **real 3-D pieces in phone photos**. It was
-trained on real photos from the ChessReD dataset and of our own set, and runs on the whole photo. Choose *YOLOv8 for real 3-D
-pieces (phone photos)* when you photograph a physical board (scores under Results).
+trained on real photos from the ChessReD dataset and of our own set, and runs on the whole photo. The app selects it when
+the input is an upload or a camera (scores under Results). For a screenshot or a printed diagram, change
+**Piece detector** back to the square classifier.
 
 To retrain: follow `scripts/colab_train_yolo.md`. In short, `scripts/train.py` trains with Ultralytics on
 the synthetic data (or any YOLO-format dataset) and `scripts/export_onnx.py` exports to ONNX.
@@ -104,7 +106,7 @@ chessvision/
   pipeline.py               end-to-end image -> FEN, drawing helpers
 scripts/                    dataset generation, training (MLP and YOLO), ONNX export, evaluation, benchmarks,
                             labelling photos of your own set (own_photos.py)
-tests/                      pytest suite (84 tests)
+tests/                      pytest suite (85 tests)
 docs/ALGORITHMS.md          how each algorithm works and its complexity
 docs/results*.json          evaluation metrics (classifier, YOLO here, YOLO on Colab, YOLO on real photos)
 docs/search_benchmark.md    BFS / DFS / Greedy comparison
@@ -114,7 +116,7 @@ docs/search_benchmark.md    BFS / DFS / Greedy comparison
 
 Evaluated with `scripts/evaluate.py` on held-out synthetic data (separate seeds).
 
-**Square classifier (HOG + NumPy MLP)**, the default detector:
+**Square classifier (HOG + NumPy MLP)**, the default detector for flat boards:
 
 | Metric | Rectified test boards (300) | Camera-like scenes, end to end (200) |
 |---|---|---|
@@ -148,7 +150,7 @@ Noto Sans Symbols 2 and others), so it was tested twice:
 * Metric files: `docs/results.json` (classifier), `docs/results_yolo.json` (YOLO on this PC) and
   `docs/results_yolo_colab.json` (YOLO on Colab). The app's **Metrics** tab shows these and the real-photo results.
 * The search comparison is in [`docs/search_benchmark.md`](docs/search_benchmark.md).
-* The test suite has 84 pytest tests (`python -m pytest`).
+* The test suite has 85 pytest tests (`python -m pytest`).
 
 These numbers measure synthetic 2-D boards. Real photos of 3-D pieces are measured separately below.
 
