@@ -70,7 +70,7 @@ Choose it under **Piece detector** in the sidebar. The square classifier stays t
 scores better on our test set (see Results).
 
 A second YOLOv8n, `models/chessvision_yolo_photo.onnx`, reads **real 3-D pieces in phone photos**. It was
-trained on real photos from the ChessReD dataset and runs on the whole photo. Choose *YOLOv8 for real 3-D
+trained on real photos from the ChessReD dataset and of our own set, and runs on the whole photo. Choose *YOLOv8 for real 3-D
 pieces (phone photos)* when you photograph a physical board (scores under Results).
 
 To retrain: follow `scripts/colab_train_yolo.md`. In short, `scripts/train.py` trains with Ultralytics on
@@ -99,10 +99,12 @@ chessvision/
   heuristics.py             material/position evaluation, MVV-LVA ordering
   engine.py                 Stockfish over UCI + fallback
   camera.py                 laptop webcam and phone camera (IP Webcam) sources
+  autolabel.py              labels photos of a known position automatically
   synth.py                  synthetic board/scene renderer for training and testing
   pipeline.py               end-to-end image -> FEN, drawing helpers
-scripts/                    dataset generation, training (MLP and YOLO), ONNX export, evaluation, benchmarks
-tests/                      pytest suite (70 tests)
+scripts/                    dataset generation, training (MLP and YOLO), ONNX export, evaluation, benchmarks,
+                            labelling photos of your own set (own_photos.py)
+tests/                      pytest suite (83 tests)
 docs/ALGORITHMS.md          how each algorithm works and its complexity
 docs/results*.json          evaluation metrics (classifier, YOLO here, YOLO on Colab, YOLO on real photos)
 docs/search_benchmark.md    BFS / DFS / Greedy comparison
@@ -146,39 +148,45 @@ Noto Sans Symbols 2 and others), so it was tested twice:
 * Metric files: `docs/results.json` (classifier), `docs/results_yolo.json` (YOLO on this PC) and
   `docs/results_yolo_colab.json` (YOLO on Colab). The app's **Metrics** tab shows these and the real-photo results.
 * The search comparison is in [`docs/search_benchmark.md`](docs/search_benchmark.md).
-* The test suite has 70 pytest tests (`python -m pytest`).
+* The test suite has 83 pytest tests (`python -m pytest`).
 
 These numbers measure synthetic 2-D boards. Real photos of 3-D pieces are measured separately below.
 
-**YOLOv8n for real 3-D pieces** (`models/chessvision_yolo_photo.onnx`), trained on Colab's T4 on the
-1,442 ChessReD2K training photos (50 epochs at 832 px, about 40 minutes). Tested end to end with
-`scripts/evaluate_photos.py` on 400 held-out ChessReD test photos: the board is found automatically,
-pieces are detected in the raw photo, and each piece's base is projected onto the board.
+**YOLOv8n for real 3-D pieces** (`models/chessvision_yolo_photo.onnx`), trained on Colab's T4 in two
+steps: 50 epochs at 832 px on the 1,442 ChessReD2K training photos, then 25 more epochs on those photos
+plus 31 photos of our own green-board set (repeated so they make up 30% of each epoch). Our photos were
+labelled automatically by `scripts/own_photos.py`, with no boxes drawn by hand.
 
-| Metric (400 held-out phone photos) | Orientation found automatically | Orientation given |
+Tested end to end with `scripts/evaluate_photos.py` on photos never used for training: the board is found
+automatically, pieces are detected in the raw photo, and each piece's base is projected onto the board.
+
+| Metric (orientation given) | 400 ChessReD photos | 11 photos of our own set |
 |---|---|---|
-| Piece precision | 0.961 | 0.969 |
-| Piece recall | 0.953 | 0.962 |
-| Per-square accuracy | 0.976 | 0.982 |
-| Exact-board accuracy | 0.875 | 0.897 |
-| Boards with at most 1 wrong square | 0.930 | 0.953 |
-| Mean wrong squares per board | 1.51 | 1.13 |
+| Piece precision | 0.996 | 0.927 |
+| Piece recall | 0.994 | 0.907 |
+| Per-square accuracy | 0.998 | 0.976 |
+| Exact-board accuracy | 0.950 | 0.364 |
+| Boards with at most 1 wrong square | 0.988 | 0.545 |
+| Mean wrong squares per board | 0.16 | 1.55 |
 
-* The board was found in 100% of the photos. A full photo took about 0.8 s on Colab's CPU.
-* During training, the detector reached 0.997 precision and 0.998 recall on the 330 validation photos
-  (mAP50 above 0.99), so the end-to-end losses above come mostly after detection: finding the board
-  corners and placing each piece's base on the right square. (Not yet broken down per cause.)
-* **Limit:** all ChessReD photos show the same chess set and room. Expect lower scores with a
-  different set, board or lighting; adding a few hundred labelled photos of your own set would help.
-* Metric file: `docs/results_photo.json` (also in the app's **Metrics** tab). Recipe:
-  `scripts/colab_train_yolo.md`.
+* On our own set, per-square accuracy was 0.859 before the second training step.
+* Per-square accuracy counts empty squares too, so it is always higher than the piece scores.
+* The 11 photos show 2 positions on one table, with pieces scattered at random. It is a small test. The
+  two photos taken from high above gave 9 of the 17 errors, all of them one piece type read
+  as another.
+* When the orientation is found automatically, per-square accuracy is 0.993 on ChessReD but only 0.722 on
+  our own set: the scattered positions give few clues about which side is White's. Set the orientation in
+  the sidebar.
+* The board was found in all 411 photos. A full photo took about 1 s on Colab's CPU.
+* Metric files: `docs/results_photo.json` and `docs/results_own.json` (also in the app's **Metrics** tab).
+  Recipe: `scripts/colab_train_yolo.md`.
 
 ## Known limitations
 
 * **Piece appearance.** The square classifier and the first YOLO model are trained on synthetic 2-D
   (diagram-style) pieces: screens, printed diagrams and flat boards. For physical 3-D pieces, choose
-  *YOLOv8 for real 3-D pieces (phone photos)*. It was trained on one chess set (ChessReD), so other sets
-  may need extra labelled photos; the YOLO training path accepts them without code changes.
+  *YOLOv8 for real 3-D pieces (phone photos)*. It was trained on two chess sets (ChessReD and our own), so other
+  sets may need extra photos; `scripts/own_photos.py` labels them automatically.
 * **Board localisation.** It needs the whole board in view and a visible checker pattern. Heavy
   shadows or a board edge that blends into the table can still defeat it. For those cases, use the
   manual-corner option.

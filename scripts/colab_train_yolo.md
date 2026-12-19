@@ -77,6 +77,10 @@ boxes have to be drawn by hand.
    !cd /content/ChessVision && python scripts/convert_chessred.py --root /content/chessred --out data/chessred && python scripts/own_photos.py merge --own /content/own --chessred data/chessred && python scripts/train.py --data data/mixed/data.yaml --epochs 25 --imgsz 832 --batch 16 --device 0 --model runs/photo/weights/best.pt --workers 2 --name own && python scripts/export_onnx.py --imgsz 832 --photo --out models/chessvision_yolo_photo.onnx && python scripts/evaluate_photos.py --data /content/own --images /content/own --out docs/results_own.json && python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json && zip -j own_model.zip models/chessvision_yolo_photo.onnx models/chessvision_yolo_photo.json docs/results_own.json docs/results_photo.json && cp own_model.zip /content/drive/MyDrive/chessvision/
    ```
 
+   If the session is cut off, set it up again (all lines but the last), run
+   `from ultralytics import YOLO; YOLO('/content/ChessVision/runs/own/weights/last.pt').train(resume=True)`,
+   then the last line from `export_onnx.py` on, with `--weights runs/own/weights/best.pt`.
+
    It is scored twice: on the held-out positions of your set, and on ChessReD to
    show that the old set is still read well.
 

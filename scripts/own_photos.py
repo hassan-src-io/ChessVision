@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import zipfile
@@ -74,13 +75,29 @@ section{{break-inside:avoid}}svg{{width:100%;height:auto}}h2{{margin:0 0 6px;fon
 <li>Take 5 photos: from White's side, from Black's side, from two corners, and one from higher up.</li>
 <li>Keep the whole board in the picture and fill most of the frame with it. Change the lighting between positions.</li>
 <li>Take extra pieces off the board and out of the picture.</li>
-<li>Copy all photos into <code>data/own/photos</code>. Names and order do not matter.</li></ul>
+<li>Copy all photos into <code>data/own/photos</code>. Names like <code>Position 5.1.jpeg</code> help.</li></ul>
 <main>{cards}</main></html>"""
     path = os.path.join(OWN, "positions.html")
     with open(path, "w", encoding="utf8") as fh:
         fh.write(html)
     print("diagrams:", path)
     print("put the photos in:", os.path.join(OWN, "photos"))
+
+
+def look_closer(det, img, box):
+    """Run the detector on an enlarged view around one expected piece."""
+    from chessvision.detector import Detection
+    side = int(max(160, 3.0 * max(box[2] - box[0], box[3] - box[1])))
+    x0 = int(np.clip((box[0] + box[2] - side) / 2, 0, max(0, img.shape[1] - side)))
+    y0 = int(np.clip((box[1] + box[3] - side) / 2, 0, max(0, img.shape[0] - side)))
+    return [Detection(d.symbol, d.confidence, (d.box[0] + x0, d.box[1] + y0, d.box[2] + x0, d.box[3] + y0))
+            for d in det.detect(img[y0:y0 + side, x0:x0 + side], conf=0.05)]
+
+
+def named_position(name: str):
+    """Position number in a file name such as 'Position 5.2.jpeg', or None. Only used to confirm a guess."""
+    m = re.search(r"position[ _-]*0*(\d{1,2})(?!\d)", os.path.basename(name), re.I)
+    return f"{int(m.group(1)):02d}" if m else None
 
 
 def write_yaml(folder: str, train: str, val: str) -> None:
@@ -98,7 +115,14 @@ def label(args) -> None:
                    if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp")))
     if not files:
         sys.exit(f"No photos in {args.photos}")
-    boards = {k: placement_to_board(p) for k, p in positions().items()}
+    placements = positions()
+    fixes = os.path.join(args.out, "corrections.json")     # {"03": "<FEN of what was really set up>"}
+    if os.path.exists(fixes):
+        with open(fixes, encoding="utf8") as fh:
+            changed = json.load(fh)
+        placements.update(changed)
+        print("using corrected positions:", changed)
+    boards = {k: placement_to_board(p) for k, p in placements.items()}
     good, skipped, samples = [], [], {}
     for f in files:
         name = os.path.relpath(f, args.photos)
@@ -113,10 +137,10 @@ def label(args) -> None:
         if corners is None:
             skipped.append((name, "board not found"))
             continue
-        dets = det.detect(img, conf=0.15)
-        seen = detections_by_cell(dets, corners)
+        dets = det.detect(img, conf=0.03)     # weak finds help place boxes, not recognise the position
+        seen = detections_by_cell([d for d in dets if d.confidence >= 0.15], corners)
         key, orient, score, margin = match_position(seen, boards)
-        if score < 0.35 or margin < 2:
+        if margin < 2 or (score < 0.35 and named_position(name) != key):
             skipped.append((name, f"not sure which position it shows (best guess {key}, "
                                   f"score {score:.2f}, lead {margin:.2f})"))
             continue
@@ -140,6 +164,9 @@ def label(args) -> None:
         h, w = img.shape[:2]
         stem = f"own_{key}_{i:03d}"
         labels = label_photo(cam, want, dets, heights)
+        closer = [d for lb in labels if lb.source == "projected" for d in look_closer(det, img, lb.box)]
+        if closer:
+            labels = label_photo(cam, want, list(dets) + closer, heights)
         cv2.imwrite(os.path.join(out, "images", split, stem + ".jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
         with open(os.path.join(out, "labels", split, stem + ".txt"), "w") as fh:
             for lb in labels:

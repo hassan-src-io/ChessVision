@@ -142,6 +142,20 @@ def match_position(seen: Dict[Tuple[int, int], object], positions: Dict[str, Boa
     return best[1], best[2], best[3], margin
 
 
+def fit_piece(camera: BoardCamera, cell: Tuple[int, int], symbol: str, box: Sequence[float],
+              heights: Sequence[float]) -> Tuple[float, float]:
+    """Best (height, IoU) of an upright piece standing anywhere near the middle of its square."""
+    _, base, top = PIECE_SHAPE[symbol.upper()]
+    best = (0.0, -1.0)
+    for dx in (-0.25, -0.12, 0.0, 0.12, 0.25):
+        for dy in (-0.25, -0.12, 0.0, 0.12, 0.25):
+            for h in heights:
+                s = iou(camera.piece_box(cell[1] + 0.5 + dx, cell[0] + 0.5 + dy, h, base, top), box)
+                if s > best[1]:
+                    best = (float(h), s)
+    return best
+
+
 def measure_heights(camera: BoardCamera, want: Dict[Tuple[int, int], str], seen: Dict) -> Dict[str, List[float]]:
     """Piece heights (in squares) that make the projection agree with the detected boxes."""
     out: Dict[str, List[float]] = {}
@@ -149,12 +163,10 @@ def measure_heights(camera: BoardCamera, want: Dict[Tuple[int, int], str], seen:
         d = seen.get(cell)
         if d is None or d.symbol.isupper() != symbol.isupper():
             continue
-        _, base, top = PIECE_SHAPE[symbol.upper()]
-        grid = np.arange(0.5, 2.6, 0.05)
-        tops = [abs(camera.piece_box(cell[1] + 0.5, cell[0] + 0.5, h, base, top)[1] - d.box[1]) for h in grid]
-        k = int(np.argmin(tops))
-        if 0 < k < len(grid) - 1:
-            out.setdefault(symbol.upper(), []).append(float(grid[k]))
+        usual = PIECE_SHAPE[symbol.upper()][0]
+        h, score = fit_piece(camera, cell, symbol, d.box, usual * np.arange(0.6, 1.5, 0.08))
+        if score > 0.75:
+            out.setdefault(symbol.upper(), []).append(h)
     return out
 
 
@@ -167,7 +179,7 @@ def set_heights(samples: Dict[str, List[float]]) -> Dict[str, float]:
 
 
 def label_photo(camera: BoardCamera, want: Dict[Tuple[int, int], str], dets: Sequence,
-                heights: Dict[str, float], min_iou: float = 0.45) -> List[Label]:
+                heights: Dict[str, float], min_iou: float = 0.35) -> List[Label]:
     """One box per piece of the known position."""
     projected = {cell: camera.piece_box(cell[1] + 0.5, cell[0] + 0.5, heights[s.upper()], *PIECE_SHAPE[s.upper()][1:])
                  for cell, s in want.items()}

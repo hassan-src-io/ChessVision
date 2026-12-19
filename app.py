@@ -363,7 +363,8 @@ with tab_metrics:
     result_files = {"Square classifier": "results.json",
                     "YOLOv8, on this PC's test set (fonts unseen in training)": "results_yolo.json",
                     "YOLOv8, on Colab's test set": "results_yolo_colab.json",
-                    "YOLOv8 for real photos (ChessReD)": "results_photo.json"}
+                    "YOLOv8 for real photos (ChessReD)": "results_photo.json",
+                    "YOLOv8 for real photos (our own set)": "results_own.json"}
     result_files = {k: v for k, v in result_files.items() if os.path.exists(os.path.join(ROOT, "docs", v))}
     which = st.radio("Evaluation", list(result_files), horizontal=True) if result_files else None
     path = os.path.join(ROOT, "docs", result_files[which]) if which else ""
