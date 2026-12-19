@@ -54,7 +54,33 @@ is limited. So the work is split in two, with Google Drive in between:
    `results_photo.json` in `docs/`. The app lists it as
    *YOLOv8 for real 3-D pieces (phone photos)*.
 
-## B. 2-D diagrams (synthetic boards)
+## B. Your own chess set (fine-tuning)
+
+The model from section A was trained on one chess set and confuses piece types
+on others. A few dozen photos of your own set teach it the difference, and no
+boxes have to be drawn by hand.
+
+1. On the laptop, `python scripts/own_photos.py prepare` writes
+   `data/own/positions.html`: 12 positions to set up. Take about 5 photos of
+   each and copy them all into `data/own/photos`.
+2. `python scripts/own_photos.py label` works out which position each photo
+   shows, makes the boxes and writes `data/own/own_yolo.zip`. Check the pictures
+   in `data/own/check`. Positions 4, 8 and 12 are never trained on.
+3. Upload `own_yolo.zip` to `chessvision/` in Google Drive, then on a T4
+   runtime continue training from the model of section A:
+
+   ```bash
+   from google.colab import drive; drive.mount('/content/drive')
+   !mkdir -p /content/chessred && tar xf /content/drive/MyDrive/chessvision/chessred_subset.tar -C /content/chessred
+   !cd /content && rm -rf ChessVision && git clone -q https://github.com/hassan-src-io/ChessVision && pip -q install ultralytics python-chess && unzip -q -o /content/drive/MyDrive/chessvision/own_yolo.zip -d /content
+   !ln -s /content/drive/MyDrive/chessvision/runs /content/ChessVision/runs
+   !cd /content/ChessVision && python scripts/convert_chessred.py --root /content/chessred --out data/chessred && python scripts/own_photos.py merge --own /content/own --chessred data/chessred && python scripts/train.py --data data/mixed/data.yaml --epochs 25 --imgsz 832 --batch 16 --device 0 --model runs/photo/weights/best.pt --workers 2 --name own && python scripts/export_onnx.py --imgsz 832 --photo --out models/chessvision_yolo_photo.onnx && python scripts/evaluate_photos.py --data /content/own --images /content/own --out docs/results_own.json && python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json && zip -j own_model.zip models/chessvision_yolo_photo.onnx models/chessvision_yolo_photo.json docs/results_own.json docs/results_photo.json && cp own_model.zip /content/drive/MyDrive/chessvision/
+   ```
+
+   It is scored twice: on the held-out positions of your set, and on ChessReD to
+   show that the old set is still read well.
+
+## C. 2-D diagrams (synthetic boards)
 
 ```bash
 !apt-get -qq install -y fonts-dejavu-core fonts-freefont-ttf fonts-noto-core fonts-symbola > /dev/null; cd /content && rm -rf ChessVision && git clone -q https://github.com/hassan-src-io/ChessVision && cd ChessVision && pip -q install ultralytics python-chess && python scripts/generate_dataset.py --out data/synth && python scripts/train.py --epochs 50 --imgsz 416 --device 0 --model yolov8n.pt --workers 2 && python scripts/export_onnx.py && python scripts/evaluate.py --detector onnx --out docs/results_yolo_colab.json

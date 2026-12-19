@@ -187,3 +187,28 @@ def test_photo_base_anchor_projects_onto_square():
     (cx, cy), = project_points([((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)], H)
     assert pixel_to_square(x, y, 640) == "d1"
     assert pixel_to_square(cx, cy, 640) != "d1"     # the box centre would put it on the wrong rank
+
+
+@pytest.mark.parametrize("tilt", [0.0, 0.12, 0.25])
+def test_printed_border_does_not_shift_the_grid(tilt):
+    """A white margin with a coloured frame line must not be taken for a row of squares."""
+    import cv2
+    from chessvision.board_detection import find_board_corners
+
+    c, m = 70, 75
+    n = 8 * c + 2 * m
+    board = np.full((n, n, 3), 235, np.uint8)
+    for r in range(8):
+        for f in range(8):
+            if (r + f) % 2:
+                board[m + r * c:m + (r + 1) * c, m + f * c:m + (f + 1) * c] = 45
+    cv2.rectangle(board, (m - 14, m - 14), (n - m + 14, n - m + 14), (60, 50, 200), 6)
+    src = np.array([[0, 0], [n, 0], [n, n], [0, n]], np.float32)
+    dst = np.array([[200 + tilt * 600, 90], [900 - tilt * 500, 110], [930, 650], [170, 630]], np.float32)
+    H = cv2.getPerspectiveTransform(src, dst)
+    photo = cv2.warpPerspective(board, H, (1100, 720), borderValue=(120, 140, 160))
+    inner = np.array([[m, m], [n - m, m], [n - m, n - m], [m, n - m]], np.float32)
+    truth = cv2.perspectiveTransform(inner.reshape(-1, 1, 2), H).reshape(4, 2)
+    found = find_board_corners(photo)
+    assert found is not None
+    assert np.linalg.norm(found - truth, axis=1).max() < 8

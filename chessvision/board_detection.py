@@ -203,6 +203,220 @@ def grid_fit(image: np.ndarray, corners: np.ndarray, size: int = 320, margin: fl
     return score * checker_consistency(rw) ** 2, refined
 
 
+def _crossing_score(gray: np.ndarray, H_inv: np.ndarray) -> float:
+    """Evidence that the 8x8 unit grid mapped by ``H_inv`` sits on a chessboard (0..1).
+
+    At each of the 49 inner grid crossings two dark and two light squares meet
+    in an X. The four squares are sampled next to the crossing, and the signed
+    contrast must alternate with the checker pattern. A grid that has slipped
+    by one square puts 7 crossings on the printed border, where there is no X.
+    Averaged with the same test on all 64 squares (see `_neighbour_score`), so
+    the outer ring of squares counts too.
+    """
+    i, j = np.meshgrid(np.arange(1, 8), np.arange(1, 8))
+    base = np.stack([i.ravel(), j.ravel()], 1).astype(np.float32)
+    d = 0.22
+    offs = np.array([[-d, -d], [d, d], [d, -d], [-d, d]], np.float32)
+    pts = cv2.perspectiveTransform((base[:, None] + offs[None]).reshape(-1, 1, 2), H_inv).reshape(-1, 2)
+    h, w = gray.shape
+    inside = (pts[:, 0] >= 0) & (pts[:, 1] >= 0) & (pts[:, 0] <= w - 1) & (pts[:, 1] <= h - 1)
+    xy = np.clip(np.rint(pts), 0, [w - 1, h - 1]).astype(int)
+    v = gray[xy[:, 1], xy[:, 0]].astype(np.float32).reshape(-1, 4)
+    # The darker square of the light pair must still beat the lighter one of the dark pair.
+    lo1, hi1 = v[:, :2].min(1), v[:, :2].max(1)
+    lo2, hi2 = v[:, 2:].min(1), v[:, 2:].max(1)
+    sign = np.where(lo1 - hi2 > 8, 1.0, np.where(lo2 - hi1 > 8, -1.0, 0.0))
+    sign[~inside.reshape(-1, 4).all(1)] = 0.0
+    parity = np.where(base.sum(1) % 2 == 0, 1.0, -1.0)
+    return (float(abs((sign * parity).mean())) + _neighbour_score(gray, H_inv)) / 2
+
+
+def _neighbour_score(gray: np.ndarray, H_inv: np.ndarray) -> float:
+    """Share of the 112 side-by-side square pairs that differ as a chessboard's do (0..1).
+
+    Only neighbours are compared, so glare or shadow across the board is harmless.
+    """
+    off = np.array([[0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85], [0.5, 0.85]], np.float32)
+    c, r = np.meshgrid(np.arange(8), np.arange(8))
+    cells = np.stack([c.ravel(), r.ravel()], 1).astype(np.float32)
+    pts = cv2.perspectiveTransform((cells[:, None] + off[None]).reshape(-1, 1, 2), H_inv).reshape(-1, 2)
+    h, w = gray.shape
+    inside = (pts[:, 0] >= 0) & (pts[:, 1] >= 0) & (pts[:, 0] <= w - 1) & (pts[:, 1] <= h - 1)
+    xy = np.clip(np.rint(pts), 0, [w - 1, h - 1]).astype(int)
+    v = np.median(gray[xy[:, 1], xy[:, 0]].astype(np.float32).reshape(64, -1), axis=1).reshape(8, 8)
+    v[~inside.reshape(64, -1).all(1).reshape(8, 8)] = np.nan
+    v = v * np.where((c + r) % 2 == 0, 1.0, -1.0)  # neighbours now add up to their difference
+    pairs = np.concatenate([(v[:, 1:] + v[:, :-1]).ravel(), (v[1:] + v[:-1]).ravel()])
+    votes = np.where(np.isnan(pairs) | (np.abs(pairs) < 8), 0.0, np.sign(pairs))
+    return float(abs(votes.mean()))
+
+
+def _unit_to_image(corners: np.ndarray) -> np.ndarray:
+    unit = np.array([[0, 0], [8, 0], [8, 8], [0, 8]], np.float32)
+    return cv2.getPerspectiveTransform(unit, np.asarray(corners, np.float32))
+
+
+def _snap_to_crossings(gray: np.ndarray, H_inv: np.ndarray) -> np.ndarray:
+    """Re-fit the grid homography to the exact square crossings (sub-pixel, RANSAC)."""
+    i, j = np.meshgrid(np.arange(1, 8), np.arange(1, 8))
+    base = np.stack([i.ravel(), j.ravel()], 1).astype(np.float32)
+    pts = cv2.perspectiveTransform(base.reshape(-1, 1, 2), H_inv)
+    grid = pts.reshape(7, 7, 2)
+    cell = min(np.linalg.norm(np.diff(grid, axis=0), axis=2).min(),
+               np.linalg.norm(np.diff(grid, axis=1), axis=2).min())
+    h, w = gray.shape
+    win = int(max(2, min(12, cell * 0.22)))
+    p = pts.reshape(-1, 2)
+    ok = ((p > win + 2) & (p < np.array([w, h]) - win - 3)).all(1)
+    if cell < 8 or ok.sum() < 16:
+        return H_inv
+    crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.02)
+    sub = cv2.cornerSubPix(gray, pts[ok].astype(np.float32).copy(), (win, win), (-1, -1), crit)
+    H, mask = cv2.findHomography(base[ok].reshape(-1, 1, 2), sub, cv2.RANSAC, max(1.0, 0.04 * cell))
+    if H is None or int(mask.sum()) < 14:
+        return H_inv
+    return H
+
+
+def align_grid(gray: np.ndarray, corners: np.ndarray) -> Tuple[float, np.ndarray]:
+    """Correct a grid that slipped by a square or two, then sharpen it.
+
+    Returns (crossing score, corners).
+    """
+    H_inv = _unit_to_image(order_corners(corners))
+    best = (_crossing_score(gray, H_inv), H_inv)
+    for _ in range(3):
+        start = best[0]
+        for dx in (-2, -1, 0, 1, 2):
+            for dy in (-2, -1, 0, 1, 2):
+                T = np.array([[1, 0, dx], [0, 1, dy], [0, 0, 1]], np.float64)
+                H = best[1] @ T
+                if _crossing_score(gray, H) > max(0.2, 0.6 * best[0]):
+                    H = _snap_to_crossings(gray, H)
+                s = _crossing_score(gray, H)
+                if s > best[0] + 1e-6:
+                    best = (s, H)
+        if best[0] <= start:
+            break
+    for _ in range(2):  # sharpen: same squares, exact positions
+        H = _snap_to_crossings(gray, best[1])
+        s = _crossing_score(gray, H)
+        if s >= best[0] - 0.05:
+            best = (max(s, best[0]), H)
+    unit = np.array([[0, 0], [8, 0], [8, 8], [0, 8]], np.float32).reshape(-1, 1, 2)
+    return best[0], cv2.perspectiveTransform(unit, best[1]).reshape(4, 2).astype(np.float32)
+
+
+def find_crossings(gray: np.ndarray, max_points: int = 160) -> Tuple[np.ndarray, np.ndarray]:
+    """Points where two dark and two light squares meet (N x 2, strongest first).
+
+    Also returns the light/dark pattern around each point as N x 16 values of +-1.
+
+    Saddle points of the brightness are kept if a small circle around them
+    reads dark-light-dark-light with opposite sides alike.
+    """
+    g = cv2.GaussianBlur(gray, (0, 0), 1.6).astype(np.float32)
+    gx, gy = cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)
+    gxx, gxy = cv2.Sobel(gx, cv2.CV_32F, 1, 0), cv2.Sobel(gx, cv2.CV_32F, 0, 1)
+    gyy = cv2.Sobel(gy, cv2.CV_32F, 0, 1)
+    saddle = np.maximum(gxy * gxy - gxx * gyy, 0)
+    peak = (saddle >= cv2.dilate(saddle, np.ones((9, 9), np.uint8))) & (saddle > 0.004 * saddle.max())
+    r = 7
+    peak[:r + 1], peak[-r - 1:], peak[:, :r + 1], peak[:, -r - 1:] = False, False, False, False
+    ys, xs = np.nonzero(peak)
+    if not len(xs):
+        return np.empty((0, 2), np.float32), np.empty((0, 16), np.float32)
+    order = np.argsort(-saddle[ys, xs])[:1500]
+    xs, ys = xs[order], ys[order]
+    a = np.arange(16) * np.pi / 8
+    ring = g[np.rint(ys[:, None] + r * np.sin(a)).astype(int), np.rint(xs[:, None] + r * np.cos(a)).astype(int)]
+    lo, hi = ring.min(1, keepdims=True), ring.max(1, keepdims=True)
+    bright = ring > (lo + hi) / 2
+    changes = (bright != np.roll(bright, 1, axis=1)).sum(1)
+    symmetric = (bright == np.roll(bright, 8, axis=1)).mean(1)
+    ok = (changes == 4) & (symmetric >= 0.7) & ((hi - lo).ravel() > 18)
+    pattern = np.where(bright, 1.0, -1.0).astype(np.float32)
+    return np.stack([xs[ok], ys[ok]], 1).astype(np.float32)[:max_points], pattern[ok][:max_points]
+
+
+def _grow_lattice(pts: np.ndarray, alike: np.ndarray, seed: dict) -> Tuple[dict, Optional[np.ndarray]]:
+    """Extend a seed {(i, j): point index} to neighbouring crossings, refitting as it grows.
+
+    ``alike[p, q]`` > 0 if two crossings have the same light/dark pattern. On a
+    chessboard the pattern flips at every step along a grid line.
+    """
+    nodes, H = dict(seed), None
+    root = seed[(0, 0)]
+    for _ in range(12):
+        src = np.array(list(nodes), np.float32)
+        H, _ = cv2.findHomography(src.reshape(-1, 1, 2), pts[list(nodes.values())].reshape(-1, 1, 2), 0)
+        if H is None:
+            return nodes, None
+        i0, j0 = src.min(0).astype(int) - 1
+        i1, j1 = src.max(0).astype(int) + 1
+        want = np.array([(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)], np.float32)
+        pred = cv2.perspectiveTransform(want.reshape(-1, 1, 2), H).reshape(-1, 2)
+        step = np.minimum(
+            np.linalg.norm(cv2.perspectiveTransform((want + [1, 0]).astype(np.float32).reshape(-1, 1, 2), H).reshape(-1, 2) - pred, axis=1),
+            np.linalg.norm(cv2.perspectiveTransform((want + [0, 1]).astype(np.float32).reshape(-1, 1, 2), H).reshape(-1, 2) - pred, axis=1))
+        dist = np.linalg.norm(pts[None] - pred[:, None], axis=2)
+        flip = np.where(want.sum(1).astype(int) % 2 == 0, 1.0, -1.0)
+        dist[flip[:, None] * alike[root][None] <= 0] = np.inf
+        near = dist.argmin(1)
+        new = {}
+        for k, (i, j) in enumerate(want.astype(int)):
+            if dist[k, near[k]] < 0.2 * step[k] and near[k] not in new.values():
+                new[(int(i), int(j))] = int(near[k])
+        if len(new) < 4 or new == nodes:
+            break
+        nodes = new
+    return nodes, H
+
+
+def board_from_crossings(gray: np.ndarray) -> Tuple[float, Optional[np.ndarray]]:
+    """Find the board from its inner square crossings alone; no outline needed.
+
+    Returns (score, corners), where the score is comparable to `align_grid`'s.
+    """
+    pts, pattern = find_crossings(gray)
+    if len(pts) < 12:
+        return 0.0, None
+    d = np.linalg.norm(pts[None] - pts[:, None], axis=2)
+    np.fill_diagonal(d, np.inf)
+    alike = pattern @ pattern.T
+    best_nodes, best_H = {}, None
+    for p in range(min(len(pts), 60)):
+        nb = [q for q in np.argsort(d[p])[:14] if alike[p, q] < 0][:6]
+        for a in range(len(nb)):
+            for b in range(a + 1, len(nb)):
+                u, v = pts[nb[a]] - pts[p], pts[nb[b]] - pts[p]
+                lu, lv = np.linalg.norm(u), np.linalg.norm(v)
+                if abs(u[0] * v[1] - u[1] * v[0]) < 0.35 * lu * lv or max(lu, lv) > 3 * min(lu, lv):
+                    continue
+                q = pts[p] + u + v
+                k = int(np.argmin(np.linalg.norm(pts - q, axis=1)))
+                if np.linalg.norm(pts[k] - q) > 0.25 * min(lu, lv) or k in (p, nb[a], nb[b]) or alike[p, k] <= 0:
+                    continue
+                nodes, H = _grow_lattice(pts, alike, {(0, 0): p, (1, 0): int(nb[a]), (0, 1): int(nb[b]), (1, 1): k})
+                if H is not None and len(nodes) > len(best_nodes):
+                    best_nodes, best_H = nodes, H
+        if len(best_nodes) >= 40:
+            break
+    if best_H is None or len(best_nodes) < 12:
+        return 0.0, None
+    # Slide the 7x7 window of crossings over the lattice; the true board has an X at each.
+    ij = np.array(list(best_nodes))
+    best = (-1.0, None)
+    for i0 in range(ij[:, 0].min() - 3, ij[:, 0].max() + 1):
+        for j0 in range(ij[:, 1].min() - 3, ij[:, 1].max() + 1):
+            H = best_H @ np.array([[1, 0, i0 - 1], [0, 1, j0 - 1], [0, 0, 1]], np.float64)
+            s = _crossing_score(gray, H)
+            if s > best[0]:
+                best = (s, H)
+    unit = np.array([[0, 0], [8, 0], [8, 8], [0, 8]], np.float32).reshape(-1, 1, 2)
+    return align_grid(gray, cv2.perspectiveTransform(unit, best[1]).reshape(4, 2))
+
+
 def find_board_corners(image: np.ndarray, max_dim: int = 900, refine: bool = True) -> Optional[np.ndarray]:
     """Locate the 8x8 playing area. Returns 4x2 float32 corners (TL,TR,BR,BL) or None.
 
@@ -215,9 +429,13 @@ def find_board_corners(image: np.ndarray, max_dim: int = 900, refine: bool = Tru
     small = cv2.resize(image, (int(w * scale), int(h * scale))) if scale < 1 else image
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small
     cands = _dedupe(_candidate_quads(gray), tol=0.01 * max(gray.shape))
+    cross, corners = board_from_crossings(gray) if refine else (0.0, None)
+    if cross >= 0.6:
+        return order_corners(corners / scale)
     if not cands:
-        return None
+        return order_corners(corners / scale) if cross >= 0.35 else None
     best, best_score = None, -1.0
+    ranked = []
     for q in cands[:25]:
         if refine:
             score, refined = grid_fit(small, q)
@@ -229,8 +447,17 @@ def find_board_corners(image: np.ndarray, max_dim: int = 900, refine: bool = Tru
                 score, refined = score2, refined2
         else:
             score, refined = _quad_score(q, gray.size), q
+        ranked.append((score, refined))
         if score > best_score:
             best, best_score = refined, score
+    if refine:
+        # Edges alone can lock onto a printed border, one square off. Check the
+        # leading candidates against the 49 square crossings and realign them.
+        ranked.sort(key=lambda t: -t[0])
+        aligned = [align_grid(gray, r) for _, r in ranked[:6]] + [(cross, corners)]
+        cross, corners = max(aligned, key=lambda t: t[0])
+        if cross >= 0.35:
+            best = corners
     return order_corners(best / scale)
 
 
