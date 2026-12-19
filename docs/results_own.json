@@ -3,25 +3,25 @@
   "conf": 0.35,
   "corners": "detected",
   "board_found_rate": 1.0,
-  "mean_total_ms": 916.4,
+  "mean_total_ms": 402.9,
   "orientation_auto": {
-    "boards": 11,
-    "piece_precision": 0.3539,
-    "piece_recall": 0.3462,
-    "f1": 0.35,
-    "per_square_accuracy": 0.7216,
-    "exact_board_accuracy": 0.1818,
-    "at_most_1_error": 0.3636,
-    "mean_square_errors": 17.82
+    "boards": 16,
+    "piece_precision": 0.6486,
+    "piece_recall": 0.6409,
+    "f1": 0.6448,
+    "per_square_accuracy": 0.8076,
+    "exact_board_accuracy": 0.3125,
+    "at_most_1_error": 0.5,
+    "mean_square_errors": 12.31
   },
   "orientation_set": {
-    "boards": 11,
-    "piece_precision": 0.927,
-    "piece_recall": 0.9066,
-    "f1": 0.9167,
-    "per_square_accuracy": 0.9759,
-    "exact_board_accuracy": 0.3636,
-    "at_most_1_error": 0.5455,
-    "mean_square_errors": 1.55
+    "boards": 16,
+    "piece_precision": 0.952,
+    "piece_recall": 0.9407,
+    "f1": 0.9463,
+    "per_square_accuracy": 0.9805,
+    "exact_board_accuracy": 0.375,
+    "at_most_1_error": 0.625,
+    "mean_square_errors": 1.25
   }
 }

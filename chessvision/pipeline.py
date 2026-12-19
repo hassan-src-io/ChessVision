@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Union
 
 import cv2
@@ -12,7 +12,7 @@ import numpy as np
 from .board_detection import detect_and_warp, light_square_parity, warp_board
 from .detector import BaseDetector, Detection
 from .fen import BoardMatrix, board_to_placement, square_name
-from .square_mapping import base_anchor, build_board, cell_to_matrix, guess_orientation, project_points
+from .square_mapping import base_anchor, build_board, cell_to_matrix, guess_orientation, one_king_per_side, project_points
 
 
 @dataclass
@@ -55,8 +55,10 @@ def analyze(image: np.ndarray, detector: BaseDetector, *, corners: Optional[np.n
         photo_dets = detector.detect(image, conf=conf)
         anchors = project_points([base_anchor(d.box) for d in photo_dets], H)
         r = size / 32.0
-        dets = [Detection(d.symbol, d.confidence, (x - r, y - r, x + r, y + r))
-                for d, (x, y) in zip(photo_dets, anchors)]
+        dets = [replace(d, box=(x - r, y - r, x + r, y + r)) for d, (x, y) in zip(photo_dets, anchors)]
+        dets = one_king_per_side(dets, size)
+        photo_dets = [replace(p, symbol=d.symbol, corrected_from=d.corrected_from)
+                      for p, d in zip(photo_dets, dets)]
     else:
         dets = detector.detect(warped, conf=conf)
     timings["piece_detection"] = (time.perf_counter() - t1) * 1000

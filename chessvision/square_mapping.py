@@ -13,8 +13,10 @@ counter-clockwise that the *board* is rotated in the picture:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from .constants import CLASS_SYMBOLS
 from .fen import BoardMatrix, empty_board, square_name
 
 ORIENTATIONS = (0, 90, 180, 270)
@@ -129,6 +131,31 @@ def build_board(detections: Sequence, size: float, orientation: int = 0,
         table[sq] = det
         board[row][col] = det.symbol
     return board, table, conflicts
+
+
+def one_king_per_side(detections: Sequence, size: float) -> List:
+    """Apply the rule that each side has exactly one king.
+
+    ``detections`` must be sorted by confidence (highest first). The first king
+    of each colour that gets a square stays; any other becomes the detector's
+    next best guess for that piece. The confidence is kept, because a piece is
+    still certainly there, and ``corrected_from`` records the change. One pass,
+    O(n * classes). Detections without class scores are left alone.
+    """
+    out: List = []
+    taken, kings = set(), set()
+    for det in detections:
+        cell = pixel_to_cell(*detection_anchor(det.box), size)
+        if cell is not None and cell not in taken:
+            taken.add(cell)
+            if det.symbol in kings and det.scores:
+                best = max((i for i, s in enumerate(CLASS_SYMBOLS) if s not in "Kk"),
+                           key=lambda i: det.scores[i])
+                det = replace(det, symbol=CLASS_SYMBOLS[best], corrected_from=det.symbol)
+            elif det.symbol in "Kk":
+                kings.add(det.symbol)
+        out.append(det)
+    return out
 
 
 def guess_orientation(detections: Sequence, size: float,

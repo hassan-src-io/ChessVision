@@ -242,6 +242,11 @@ if image is not None and detector is not None:
                       f"{np.mean([d.confidence for d in res.table.values()]):.2f}" if res.table else "-")
             m3.metric("Board detection", f"{res.timings_ms.get('board_detection', 0):.0f} ms")
             m4.metric("Piece detection", f"{res.timings_ms.get('piece_detection', 0):.0f} ms")
+            for sq, d in res.table.items():
+                if d.corrected_from:
+                    st.warning(f"{sq} looked like a second {SYMBOL_TO_NAME[d.corrected_from].replace('_', ' ')}, so it "
+                               f"was changed to the next best guess: {SYMBOL_TO_NAME[d.symbol].replace('_', ' ')}. "
+                               "Please check both squares.")
             with st.expander("Detections (sorted by confidence)"):
                 rows = [{"square": sq, "piece": SYMBOL_TO_NAME[d.symbol], "symbol": d.symbol,
                          "confidence": round(d.confidence, 3)} for sq, d in res.table.items()]

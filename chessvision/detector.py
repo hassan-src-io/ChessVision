@@ -37,6 +37,8 @@ class Detection:
     symbol: str                                  # FEN symbol, e.g. "N" or "q"
     confidence: float
     box: Tuple[float, float, float, float]       # x1, y1, x2, y2 in warped-image pixels
+    scores: Optional[Tuple[float, ...]] = None   # score of every class, in CLASS_SYMBOLS order (YOLO ONNX only)
+    corrected_from: Optional[str] = None         # symbol the detector gave, if a chess rule changed it
 
     @property
     def class_id(self) -> int:
@@ -123,7 +125,8 @@ def yolo_postprocess(out: np.ndarray, w: int, h: int, imgsz: int, conf: float = 
     dets = []
     for i in np.array(idx).ravel():
         x, y, bw, bh = boxes[i]
-        dets.append(Detection(CLASS_SYMBOLS[int(cls[i])], float(confs[i]), (x, y, x + bw, y + bh)))
+        dets.append(Detection(CLASS_SYMBOLS[int(cls[i])], float(confs[i]), (x, y, x + bw, y + bh),
+                              tuple(map(float, preds[i, 4:]))))
     return rank_detections(dets)
 
 

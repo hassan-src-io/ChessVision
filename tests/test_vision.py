@@ -175,6 +175,29 @@ def test_letterbox_roundtrip():
     assert np.allclose(d.box, (270, 120, 330, 180), atol=1e-3)
 
 
+def test_one_king_per_side():
+    from chessvision.constants import CLASS_SYMBOLS
+    from chessvision.detector import Detection
+    from chessvision.square_mapping import one_king_per_side
+
+    def det(symbol, conf, col, second=None):
+        scores = [0.0] * 12
+        scores[CLASS_SYMBOLS.index(symbol)] = conf
+        if second:
+            scores[CLASS_SYMBOLS.index(second)] = 0.02
+        return Detection(symbol, conf, (col * 80 + 30, 30, col * 80 + 50, 50), tuple(scores))
+
+    dets = [det("K", 0.96, 4), det("K", 0.94, 3, "Q"), det("k", 0.9, 0), det("r", 0.8, 1)]
+    out = one_king_per_side(dets, 640)
+    assert [d.symbol for d in out] == ["K", "Q", "k", "r"]
+    assert [d.corrected_from for d in out] == [None, "K", None, None]
+    assert out[1].confidence == 0.94
+    # A king on an already taken square (a duplicate box) or off the board is ignored.
+    dup = [det("K", 0.9, 2), det("K", 0.8, 2, "Q")]
+    off = [det("K", 0.9, 9), det("K", 0.8, 2, "Q")]
+    assert one_king_per_side(dup, 640) == dup and one_king_per_side(off, 640) == off
+
+
 def test_photo_base_anchor_projects_onto_square():
     from chessvision.board_detection import warp_board
     from chessvision.square_mapping import base_anchor, pixel_to_square, project_points

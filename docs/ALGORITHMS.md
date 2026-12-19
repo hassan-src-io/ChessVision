@@ -11,6 +11,19 @@ camera frame ──► board localisation ──► perspective warp ──► p
 
 ### 1.1 Board localisation (`chessvision/board_detection.py`)
 
+Two methods run. **Square crossings** come first, because a printed border cannot fool them:
+
+* A *crossing* is a point where two dark and two light squares meet. `find_crossings` finds saddle points
+  of the brightness and keeps those whose surroundings read dark-light-dark-light on a small circle.
+* `board_from_crossings` takes four neighbouring crossings as a seed and **grows a lattice** from them: it
+  fits a homography, predicts the next crossings, adds those it finds nearby, and repeats.
+* A 7×7 window slides over the lattice. The position where all 49 inner crossings (and the 64 squares)
+  best match the checker pattern is the board. The corners are then refined to sub-pixel accuracy with
+  `cornerSubPix` and a RANSAC homography.
+
+If the crossings are not convincing (score below 0.6), the **outline method** below proposes candidates, and
+the best of them are checked against the crossings too:
+
 1. **Candidate generation.** Several binary maps are built from the grey image: Canny edges at two
    threshold settings, adaptive threshold, Otsu (and its inverse), and a *texture blob*. For the blob,
    the edge map is morphologically **closed** to fill the squares and then **opened** to delete thin
@@ -41,6 +54,7 @@ frame on the laptop CPU.
 |---|---|---|
 | `SquareClassifierDetector` | per-square classifier: hand-written HOG + MLP in NumPy | default |
 | `YoloOnnxDetector` | YOLOv8n trained with Ultralytics on Colab, exported to ONNX, run with OpenCV DNN, NMS via `cv2.dnn.NMSBoxes` | chosen in the sidebar |
+| `YoloOnnxDetector` with `input = "photo"` | YOLOv8n trained on real photos of 3-D pieces; runs on the whole photo (section 5) | chosen in the sidebar |
 | `UltralyticsDetector` | the same model as a `.pt` file | chosen in the sidebar, if `models/chessvision_yolo.pt` exists and PyTorch loads |
 
 The classifier is the default because it scores best on the project's test set. YOLO is far more
@@ -70,6 +84,9 @@ stable and O(n log n).
   check that it is a bijection and that it agrees with `matrix_to_cell`.
 * `build_board`: walks the confidence-sorted detections. A **hash table** (`dict`) keyed by square name
   keeps the first, most confident, piece per square and records the rest as conflicts. O(n).
+* `one_king_per_side` (photos only): each side has exactly one king. One pass over the sorted detections with
+  two **hash sets** (squares taken, king colours seen): a second king becomes the detector's next best class
+  for that piece. O(n · 12).
 * `guess_orientation` uses two cues:
   1. **Square colour.** h1 is always a light square. `light_square_parity` compares the median
      brightness of the two checkerboard colour classes, which picks between {0°, 180°} and {90°, 270°}.
@@ -144,5 +161,43 @@ Training data is rendered, so labels are exact and unlimited:
   perspective tilt. The board stays fully in view. These scenes test the whole pipeline.
 
 **Known limitation.** The renderer produces 2-D diagram-style pieces, which matches screens, printed
-diagrams and flat boards. Physical 3-D pieces need a labelled photo dataset. The YOLO training script
-accepts any YOLO-format dataset for this (see `scripts/colab_train_yolo.md`).
+diagrams and flat boards. Physical 3-D pieces need real photos, which is what section 5 is about.
+
+## 5. Real photos of 3-D pieces
+
+A standing piece rises above its square and hides the one behind it, and straightening the photo stretches
+it out of shape. So the order changes: pieces are detected in the **original photo**, and only the point
+where each piece stands is projected onto the board.
+
+### 5.1 From a box to a square
+
+* `base_anchor` takes the bottom centre of the box, raised by 20% of the box width, which is about the
+  middle of the piece's base. O(1).
+* `project_points` maps that point onto the 640×640 board with the homography from section 1.1. O(n).
+* The usual steps follow: one piece per square, one king per side, orientation, FEN.
+
+### 5.2 Labelling our own photos automatically (`chessvision/autolabel.py`)
+
+Training needs a box around every piece. Instead of drawing them by hand, we set up **known positions**
+(`scripts/own_photos.py prepare` prints the diagrams) and let the program work out the boxes:
+
+1. **Which position, from which side?** `match_position` scores every known position in all four
+   orientations. A piece on the right square earns points, and a wrong colour or an unexpected piece loses
+   them. The photo is skipped if the best reading does not lead clearly. This is a brute-force search over
+   4 × 12 readings.
+2. **Where is the camera?** `BoardCamera` recovers the focal length and the camera pose from the four board
+   corners, using the fact that the board's sides are perpendicular and equally long.
+3. **Where must each piece appear?** A piece is modelled as a simple upright shape. Its height is measured
+   from this set's own photos, and `piece_box` projects it into the photo.
+4. **Tight boxes.** The detector often finds a piece but names it wrongly. `label_photo` pairs detected
+   boxes with projected ones **greedily, by highest overlap (IoU) first**, and takes the *name* from the
+   known position. A projected box is used only where no detection fits.
+
+### 5.3 Training and testing
+
+* **Transfer learning.** YOLOv8n starts from pretrained weights, learns from 1,442 ChessReD photos, and is
+  then fine-tuned on those photos mixed with ours. Ours are repeated to make up 30% of the mix, so that the
+  large set does not drown them out and the old set is not forgotten.
+* **Honest test.** Whole positions are held out, not single photos, because two photos of one position are
+  near-copies. Positions 4, 8 and 12 are never trained on.
+* The scores and their limits are in the README under *Results* and *Known limitations*.

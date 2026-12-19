@@ -81,6 +81,10 @@ boxes have to be drawn by hand.
    `from ultralytics import YOLO; YOLO('/content/ChessVision/runs/own/weights/last.pt').train(resume=True)`,
    then the last line from `export_onnx.py` on, with `--weights runs/own/weights/best.pt`.
 
+   To add more photos later, label again, upload the new `own_yolo.zip` and continue from the last model:
+   the same line with `--model runs/own/weights/best.pt --name own2` (and `--weights runs/own2/weights/best.pt`
+   for `export_onnx.py`). The current model was made this way. Keep a new model only if it scores better.
+
    It is scored twice: on the held-out positions of your set, and on ChessReD to
    show that the old set is still read well.
 

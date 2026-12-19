@@ -104,7 +104,7 @@ chessvision/
   pipeline.py               end-to-end image -> FEN, drawing helpers
 scripts/                    dataset generation, training (MLP and YOLO), ONNX export, evaluation, benchmarks,
                             labelling photos of your own set (own_photos.py)
-tests/                      pytest suite (83 tests)
+tests/                      pytest suite (84 tests)
 docs/ALGORITHMS.md          how each algorithm works and its complexity
 docs/results*.json          evaluation metrics (classifier, YOLO here, YOLO on Colab, YOLO on real photos)
 docs/search_benchmark.md    BFS / DFS / Greedy comparison
@@ -148,36 +148,41 @@ Noto Sans Symbols 2 and others), so it was tested twice:
 * Metric files: `docs/results.json` (classifier), `docs/results_yolo.json` (YOLO on this PC) and
   `docs/results_yolo_colab.json` (YOLO on Colab). The app's **Metrics** tab shows these and the real-photo results.
 * The search comparison is in [`docs/search_benchmark.md`](docs/search_benchmark.md).
-* The test suite has 83 pytest tests (`python -m pytest`).
+* The test suite has 84 pytest tests (`python -m pytest`).
 
 These numbers measure synthetic 2-D boards. Real photos of 3-D pieces are measured separately below.
 
-**YOLOv8n for real 3-D pieces** (`models/chessvision_yolo_photo.onnx`), trained on Colab's T4 in two
-steps: 50 epochs at 832 px on the 1,442 ChessReD2K training photos, then 25 more epochs on those photos
-plus 31 photos of our own green-board set (repeated so they make up 30% of each epoch). Our photos were
+**YOLOv8n for real 3-D pieces** (`models/chessvision_yolo_photo.onnx`), trained on Colab's T4 in three
+steps: 50 epochs at 832 px on the 1,442 ChessReD2K training photos, then twice 25 more epochs on those photos
+plus photos of our own green-board set (first 31, then 41; repeated so they make up 30% of each epoch). Our photos were
 labelled automatically by `scripts/own_photos.py`, with no boxes drawn by hand.
 
 Tested end to end with `scripts/evaluate_photos.py` on photos never used for training: the board is found
 automatically, pieces are detected in the raw photo, and each piece's base is projected onto the board.
 
-| Metric (orientation given) | 400 ChessReD photos | 11 photos of our own set |
+| Metric (orientation given) | 400 ChessReD photos | 16 photos of our own set |
 |---|---|---|
-| Piece precision | 0.996 | 0.927 |
-| Piece recall | 0.994 | 0.907 |
-| Per-square accuracy | 0.998 | 0.976 |
-| Exact-board accuracy | 0.950 | 0.364 |
-| Boards with at most 1 wrong square | 0.988 | 0.545 |
-| Mean wrong squares per board | 0.16 | 1.55 |
+| Piece precision | 0.996 | 0.952 |
+| Piece recall | 0.994 | 0.941 |
+| Per-square accuracy | 0.998 | 0.980 |
+| Exact-board accuracy | 0.963 | 0.375 |
+| Boards with at most 1 wrong square | 0.985 | 0.625 |
+| Mean wrong squares per board | 0.15 | 1.25 |
 
-* On our own set, per-square accuracy was 0.859 before the second training step.
+* Before any training on our own set, per-square accuracy on 11 of these 16 photos was 0.859. The third step
+  made a small difference on the 16 photos (20 wrong squares instead of 21), most of it on the normal game
+  position (2 instead of 4).
+* If a side has two kings, the app keeps the more confident one and changes the other to the detector's next
+  best guess, with a warning. On our own set this leaves 20 wrong squares instead of 22. It changes nothing
+  on the ChessReD photos. It can pick the wrong king, so check both squares when the warning appears.
 * Per-square accuracy counts empty squares too, so it is always higher than the piece scores.
-* The 11 photos show 2 positions on one table, with pieces scattered at random. It is a small test. The
-  two photos taken from high above gave 9 of the 17 errors, all of them one piece type read
-  as another.
-* When the orientation is found automatically, per-square accuracy is 0.993 on ChessReD but only 0.722 on
+* The 16 photos show 3 positions: one from a normal game (5 photos, 2 wrong squares) and two with pieces
+  scattered at random (11 photos, 18 wrong squares). It is a small test. Photos taken from high above are the
+  hardest, so hold the phone at about 45 degrees.
+* When the orientation is found automatically, per-square accuracy is 0.991 on ChessReD but only 0.808 on
   our own set: the scattered positions give few clues about which side is White's. Set the orientation in
   the sidebar.
-* The board was found in all 411 photos. A full photo took about 1 s on Colab's CPU.
+* The board was found in all 416 photos. A full photo took about 1 s on Colab's CPU.
 * Metric files: `docs/results_photo.json` and `docs/results_own.json` (also in the app's **Metrics** tab).
   Recipe: `scripts/colab_train_yolo.md`.
 
