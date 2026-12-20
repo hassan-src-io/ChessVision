@@ -56,8 +56,10 @@ def test_phone_photo_is_captured_and_analysed(phone):
     at = run(AppTest.from_file(APP, default_timeout=60))
     by_label(at.text_input, "Phone address").set_value(phone)
     run(at)
-    by_label(at.button, "Take photo (full resolution)").click()
+    by_label(at.toggle, "Live preview (press Take photo when the board is in view)").set_value(True)
+    by_label(at.button, "Take photo (full resolution)").click()     # must also stop the preview
     run(at)
+    assert at.session_state["preview"] is False
     assert at.session_state["last_frame"] is not None
     assert at.session_state["result"].ok
 

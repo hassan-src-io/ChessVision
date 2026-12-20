@@ -70,6 +70,11 @@ def set_position(placement: str, source: str) -> None:
     st.session_state.update(en_passant="-", halfmove=0, fullmove=1)
 
 
+def stop_preview() -> None:
+    """The preview would replace the new photo, so "Take photo" switches it off first."""
+    st.session_state.preview = False
+
+
 def use_saved_photo() -> None:
     """Analyse the chosen file as if the phone had just taken it."""
     saved = st.session_state.saved_photo
@@ -124,12 +129,13 @@ if addr.strip():
         video_src = ip_webcam_video_url(addr)
     except ValueError as exc:
         st.error(str(exc))
-    if video_src and st.button("Take photo (full resolution)", type="primary"):
+    if video_src and st.button("Take photo (full resolution)", type="primary", on_click=stop_preview):
         try:
             st.session_state.last_frame = grab_ip_webcam_photo(addr)
         except RuntimeError as exc:
             st.error(str(exc))
-run = st.toggle("Live preview (switch off to analyse the last frame)", disabled=video_src is None)
+run = st.toggle("Live preview (press Take photo when the board is in view)", key="preview",
+                disabled=video_src is None)
 with st.expander("Use a saved photo instead"):
     st.file_uploader("Photo of the board", type=["jpg", "jpeg", "png"], key="saved_photo",
                      on_change=use_saved_photo, disabled=run,
