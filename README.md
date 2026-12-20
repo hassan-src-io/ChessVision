@@ -6,7 +6,7 @@ DSA Lab + AI Lab project by Muhammad Hassan (572397), Muhammad Anees (550614) an
 ChessVision takes a camera image of a chessboard and works through these steps:
 
 1. Finds the board and straightens it to a top-down view (OpenCV).
-2. Recognises the 12 piece classes on the 64 squares.
+2. Recognises the 12 piece classes on the 64 squares of the chessboard.
 3. Builds the 8×8 board matrix and encodes it as FEN with our own encoder.
 4. Lets the user correct mistakes and fill in the metadata an image can't show.
 5. Asks Stockfish over UCI for the best move, or uses a built-in alpha-beta search.
