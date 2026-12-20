@@ -5,9 +5,6 @@ Run with:  streamlit run app.py
 
 from __future__ import annotations
 
-import json
-import os
-import random
 import time
 
 import chess
@@ -17,39 +14,29 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from chessvision.board_detection import find_board_corners
 from chessvision.camera import grab_ip_webcam_photo, ip_webcam_video_url, open_camera, read_frame
 from chessvision.constants import CLASS_SYMBOLS, SYMBOL_TO_NAME
-from chessvision.detector import DETECTOR_KINDS, available_detectors, load_detector, torch_available
+from chessvision.detector import available_detectors, load_detector
 from chessvision.engine import find_stockfish, recommend_move
 from chessvision.fen import (PositionMeta, board_to_fen, board_to_placement, placement_to_board,
                              plausible_castling, square_to_rc)
 from chessvision.pipeline import analyze, annotate, draw_corners, draw_detections
 from chessvision.search import compare
-from chessvision.synth import random_position, render_board, render_scene
 from chessvision.validation import game_state, validate_fen
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
 st.set_page_config(page_title="ChessVision", page_icon="♞", layout="wide")
-
-try:  # optional: live WebRTC video (needs PyAV, which some systems block)
-    from streamlit_webrtc import webrtc_streamer  # type: ignore
-    HAVE_WEBRTC = True
-except Exception:
-    HAVE_WEBRTC = False
 
 
 # ------------------------------------------------------------------ helpers
 @st.cache_resource
-def get_detector(kind: str | None = None):
-    return load_detector(kind)
+def get_detector():
+    """The YOLO model for real 3-D pieces, or None if its file is missing."""
+    return load_detector("photo") if "photo" in available_detectors() else None
 
 
 def to_rgb(img: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-
-
-def decode_upload(data: bytes) -> np.ndarray:
-    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
 
 
 def board_svg(fen: str, arrow_uci: str | None = None, flipped: bool = False, size: int = 420) -> str:
@@ -69,39 +56,47 @@ def show_svg(svg: str) -> None:
     st.markdown(f'<div style="display:flex;justify-content:center">{svg}</div>', unsafe_allow_html=True)
 
 
+def assume_castling(placement: str) -> None:
+    """Pre-fill castling rights from where the kings and rooks stand."""
+    rights = plausible_castling(placement_to_board(placement))
+    st.session_state.castling = [c for c in rights if c in "KQkq"]
+
+
 def set_position(placement: str, source: str) -> None:
     st.session_state.placement = placement
     st.session_state.source = source
     st.session_state.move = None
-    board = placement_to_board(placement)
-    st.session_state.castling = plausible_castling(board)
+    assume_castling(placement)
+    st.session_state.update(en_passant="-", halfmove=0, fullmove=1)
+
+
+def use_saved_photo() -> None:
+    """Analyse the chosen file as if the phone had just taken it."""
+    saved = st.session_state.saved_photo
+    if saved is None:
+        return
+    img = cv2.imdecode(np.frombuffer(saved.getvalue(), np.uint8), cv2.IMREAD_COLOR)
+    st.session_state.saved_photo_error = img is None
+    if img is not None:
+        st.session_state.last_frame = img
 
 
 # ------------------------------------------------------------------ state
-for key, default in {"placement": "8/8/8/8/8/8/8/8", "source": "", "result": None, "image": None,
-                     "move": None, "castling": "-", "last_frame": None}.items():
+for key, default in {"placement": "8/8/8/8/8/8/8/8", "source": "", "result": None, "move": None,
+                     "last_frame": None, "castling": [], "en_passant": "-", "halfmove": 0,
+                     "fullmove": 1}.items():
     st.session_state.setdefault(key, default)
-
-kinds = available_detectors()
+# Streamlit forgets the value of a widget that is not shown; re-assigning keeps the advanced options.
+for key in ("castling", "en_passant", "halfmove", "fullmove"):
+    st.session_state[key] = st.session_state[key]
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
     st.title("♞ ChessVision")
     st.caption("Chessboard recognition, FEN generation and move prediction")
-    source = st.radio("Input", ["Sample scene", "Upload image", "Camera snapshot", "Live camera (webcam or phone)"]
-                      + (["Live webcam (WebRTC)"] if HAVE_WEBRTC else []))
-    # Sample scenes are flat drawings; photos and cameras normally show real pieces.
-    real_photo = source != "Sample scene"
-    kind = (st.selectbox("Piece detector", kinds, format_func=DETECTOR_KINDS.get,
-                         index=kinds.index("photo") if real_photo and "photo" in kinds else 0,
-                         key="detector_photo" if real_photo else "detector_sample",
-                         help="Real boards need the 3-D pieces detector. For a screenshot or a printed diagram, "
-                              "choose the square classifier.")
-            if len(kinds) > 1 else None)
-    detector = get_detector(kind)
+    detector = get_detector()
     if detector is None:
-        st.error("No trained model found in ./models. Run `python scripts/train_square_classifier.py` "
-                 "(or train YOLO) first.")
+        st.error("The piece model models/chessvision_yolo_photo.onnx is missing.")
     else:
         st.success(f"Detector: {detector.name}")
     sf = find_stockfish()
@@ -115,88 +110,55 @@ with st.sidebar:
     orient_label = st.selectbox("Board orientation", ["auto", "white at bottom (0°)", "white on right (90°)",
                                                       "black at bottom (180°)", "white on left (270°)"])
     orientation = "auto" if orient_label == "auto" else int(orient_label.split("(")[1].rstrip("°)"))
-    rectified = st.checkbox("Image is already a cropped, top-down board", value=False,
-                            help="Skip board localisation (e.g. a screenshot of an online board).")
     manual = st.checkbox("Set board corners manually")
 
 # ------------------------------------------------------------------ input
 st.header("1 · Capture")
-image = None
-if source == "Sample scene":
-    c1, c2 = st.columns([1, 3])
-    with c1:
-        seed = st.number_input("Seed", 0, 10_000, 7)
-        if st.button("Generate sample", type="primary"):
-            rng = random.Random(int(seed))
-            rb = render_board(random_position(rng), 640, 0, rng)
-            st.session_state.image = render_scene(rb, rng).image
-            st.session_state.truth = rb.fen
-    image = st.session_state.image
-    with c2:
-        if image is None:
-            st.info("Click **Generate sample** to synthesise a photo of a board, or choose another input.")
-        elif st.session_state.get("truth"):
-            st.caption(f"Ground truth placement: `{st.session_state.truth}`")
-elif source == "Upload image":
-    up = st.file_uploader("Photo or screenshot of a chessboard", type=["png", "jpg", "jpeg", "bmp", "webp"])
-    if up is not None:
-        image = decode_upload(up.getvalue())
-elif source == "Camera snapshot":
-    snap = st.camera_input("Point the camera at the board: whole board in view, from about 45 degrees")
-    if snap is not None:
-        image = decode_upload(snap.getvalue())
-elif source == "Live camera (webcam or phone)":
-    kind = st.radio("Camera", ["Laptop webcam", "Phone (IP Webcam app)"], horizontal=True)
-    video_src = None
-    if kind == "Laptop webcam":
-        video_src = int(st.number_input("Camera index", 0, 8, 0))
-    else:
-        st.caption("On the phone: open **IP Webcam**, tap *Start server*, and type the address it shows. "
-                   "The phone and this computer must be on the same Wi-Fi.")
-        addr = st.text_input("Phone address", st.session_state.get("ip_addr", ""),
-                             placeholder="192.168.1.5:8080")
-        st.session_state.ip_addr = addr
-        if addr.strip():
-            try:
-                video_src = ip_webcam_video_url(addr)
-            except ValueError as exc:
-                st.error(str(exc))
-            if video_src and st.button("Take photo (full resolution)", type="primary"):
-                try:
-                    st.session_state.last_frame = grab_ip_webcam_photo(addr)
-                except RuntimeError as exc:
-                    st.error(str(exc))
-    run = st.toggle("Live preview (switch off to analyse the last frame)", disabled=video_src is None)
-    placeholder = st.empty()
-    if run and video_src is not None:
+st.caption("On the phone: open **IP Webcam**, tap *Start server*, and type the address it shows. "
+           "The phone and this computer must be on the same Wi-Fi. Hold the phone at about 45 degrees, "
+           "with the whole board in view.")
+addr = st.text_input("Phone address", placeholder="192.168.1.5:8080")
+video_src = None
+if addr.strip():
+    try:
+        video_src = ip_webcam_video_url(addr)
+    except ValueError as exc:
+        st.error(str(exc))
+    if video_src and st.button("Take photo (full resolution)", type="primary"):
         try:
-            cap = open_camera(video_src)
+            st.session_state.last_frame = grab_ip_webcam_photo(addr)
         except RuntimeError as exc:
-            st.error(f"{exc}. Check the camera index, or that IP Webcam is running at that address.")
-        else:
-            from chessvision.board_detection import find_board_corners
-            try:
-                while run:
-                    frame = read_frame(cap)
-                    if frame is None:
-                        st.error("Camera read failed.")
-                        break
-                    st.session_state.last_frame = frame
-                    corners = find_board_corners(frame, max_dim=480)
-                    shown = draw_corners(frame, corners) if corners is not None else frame
-                    placeholder.image(to_rgb(shown), channels="RGB", width="stretch")
-                    time.sleep(0.05)
-            finally:
-                cap.release()
-    image = st.session_state.last_frame
-    if image is not None and not run:
-        placeholder.image(to_rgb(image), caption="Last captured frame", width="stretch")
-elif source == "Live webcam (WebRTC)":
-    ctx = webrtc_streamer(key="cv", media_stream_constraints={"video": True, "audio": False})
-    if ctx.video_receiver and st.button("Grab current frame"):
-        frame = ctx.video_receiver.get_frame(timeout=2)
-        st.session_state.last_frame = frame.to_ndarray(format="bgr24")
-    image = st.session_state.last_frame
+            st.error(str(exc))
+run = st.toggle("Live preview (switch off to analyse the last frame)", disabled=video_src is None)
+with st.expander("Use a saved photo instead"):
+    st.file_uploader("Photo of the board", type=["jpg", "jpeg", "png"], key="saved_photo",
+                     on_change=use_saved_photo, disabled=run,
+                     help="A backup for when the phone or the Wi-Fi is not available.")
+    if st.session_state.get("saved_photo_error"):
+        st.error("That file could not be read as a picture.")
+placeholder = st.empty()
+if run and video_src is not None:
+    try:
+        cap = open_camera(video_src)
+    except RuntimeError as exc:
+        st.error(f"{exc}. Check that IP Webcam is running at that address.")
+    else:
+        try:
+            while run:
+                frame = read_frame(cap)
+                if frame is None:
+                    st.error("Camera read failed.")
+                    break
+                st.session_state.last_frame = frame
+                preview_corners = find_board_corners(frame, max_dim=480)
+                shown = draw_corners(frame, preview_corners) if preview_corners is not None else frame
+                placeholder.image(to_rgb(shown), channels="RGB", width="stretch")
+                time.sleep(0.05)
+        finally:
+            cap.release()
+image = st.session_state.last_frame
+if image is not None and not run:
+    placeholder.image(to_rgb(image), caption="Last captured frame", width="stretch")
 
 corners = None
 if manual and image is not None:
@@ -215,13 +177,12 @@ if manual and image is not None:
 # ------------------------------------------------------------------ recognition
 st.header("2 · Recognise")
 if image is not None and detector is not None:
-    img_key = (hash(image.tobytes()), detector.name, conf, orientation, rectified,
+    img_key = (hash(image.tobytes()), conf, orientation,
                None if corners is None else corners.tobytes())
     clicked = st.button("Detect board and pieces", type="primary")
     if clicked or st.session_state.get("img_key") != img_key:
         st.session_state.img_key = img_key
-        res = analyze(image, detector, corners=corners, orientation=orientation, conf=conf,
-                      rectified=rectified)
+        res = analyze(image, detector, corners=corners, orientation=orientation, conf=conf)
         st.session_state.result = res
         if res.ok:
             set_position(res.placement, "vision")
@@ -264,21 +225,13 @@ if image is not None and detector is not None:
                     st.warning("Rejected lower-confidence duplicates: " +
                                ", ".join(f"{sq}:{d.symbol}({d.confidence:.2f})" for sq, d in res.conflicts))
 else:
-    st.info("Provide an image to start.")
+    st.info("Take a photo with the phone, or use a saved one, to start.")
 
 # ------------------------------------------------------------------ correction
 st.header("3 · Correct & complete the position")
 left, right = st.columns([1, 1])
 with left:
-    placement = st.text_input("Piece placement (FEN field 1)", st.session_state.placement)
-    try:
-        board_matrix = placement_to_board(placement)
-        if placement != st.session_state.placement:
-            st.session_state.placement = board_to_placement(board_matrix)
-    except ValueError as exc:
-        st.error(f"Invalid placement: {exc}")
-        board_matrix = placement_to_board(st.session_state.placement)
-
+    board_matrix = placement_to_board(st.session_state.placement)
     st.caption("Fix a square")
     e1, e2, e3 = st.columns([1, 2, 1])
     squares = [f + r for r in "87654321" for f in "abcdefgh"]
@@ -294,19 +247,34 @@ with left:
         if st.button("Apply"):
             board_matrix[r][c] = None if piece == "(empty)" else piece.split(" ")[0]
             st.session_state.placement = board_to_placement(board_matrix)
+            if not st.session_state.get("advanced"):
+                assume_castling(st.session_state.placement)
             st.rerun()
 
-    st.caption("Metadata that a single image cannot show")
-    m1, m2 = st.columns(2)
-    with m1:
-        side = st.radio("Side to move", ["White", "Black"], horizontal=True)
-        ep = st.text_input("En-passant target square", "-")
-    with m2:
-        rights = st.multiselect("Castling rights", ["K", "Q", "k", "q"],
-                                default=[c for c in st.session_state.castling if c in "KQkq"])
-        hm = st.number_input("Half-move clock", 0, 200, 0)
-        fm = st.number_input("Full-move number", 1, 500, 1)
-    meta = PositionMeta("w" if side == "White" else "b", "".join(rights) or "-", ep.strip() or "-", hm, fm)
+    side = st.radio("Side to move", ["White", "Black"], horizontal=True)
+    if st.toggle("Advanced options", key="advanced",
+                 help="Details a photo cannot show. While this is off, castling rights are assumed from "
+                      "where the kings and rooks stand."):
+        placement = st.text_input("Piece placement (FEN field 1)", st.session_state.placement)
+        try:
+            new_placement = board_to_placement(placement_to_board(placement))
+        except ValueError as exc:
+            st.error(f"Invalid placement: {exc}")
+        else:
+            if new_placement != st.session_state.placement:
+                st.session_state.placement = new_placement
+                st.rerun()
+        m1, m2 = st.columns(2)
+        with m1:
+            st.multiselect("Castling rights", ["K", "Q", "k", "q"], key="castling")
+            st.text_input("En-passant target square", key="en_passant")
+        with m2:
+            st.number_input("Half-move clock", 0, 200, key="halfmove")
+            st.number_input("Full-move number", 1, 500, key="fullmove")
+    rights = "".join(c for c in "KQkq" if c in st.session_state.castling)
+    meta = PositionMeta("w" if side == "White" else "b", rights or "-",
+                        st.session_state.en_passant.strip() or "-",
+                        st.session_state.halfmove, st.session_state.fullmove)
     fen = board_to_fen(board_matrix, meta)
     st.code(fen, language=None)
     ok, problems = validate_fen(fen)
@@ -324,11 +292,10 @@ with right:
 
 # ------------------------------------------------------------------ analysis
 st.header("4 · AI analysis")
-tab_engine, tab_search, tab_metrics = st.tabs(["Best move", "Search algorithms (BFS / DFS / Greedy)",
-                                                "Model metrics"])
+tab_engine, tab_search = st.tabs(["Best move", "Search algorithms (BFS / DFS / Greedy)"])
 with tab_engine:
     c1, c2, c3 = st.columns(3)
-    think = c1.slider("Stockfish think time (s)", 0.1, 5.0, 0.5, 0.1)
+    think = c1.slider("Stockfish think time (s)", 0.1, 5.0, 2.0, 0.1)
     ab_depth = c2.slider("Built-in search depth (fallback)", 1, 4, 3)
     use_sf = c3.toggle("Use Stockfish when available", value=True)
     if st.button("Recommend a move", type="primary", disabled=not ok):
@@ -372,48 +339,3 @@ with tab_search:
         st.caption("BFS: O(b^d) time and memory, shortest path. DFS: O(b^d) time, O(b·d) memory, any path. "
                    "Greedy: heap-ordered by heuristic, O(log n) per push/pop; fast when the heuristic is "
                    "informative, but not optimal.")
-
-with tab_metrics:
-    result_files = {"Square classifier": "results.json",
-                    "YOLOv8, on this PC's test set (fonts unseen in training)": "results_yolo.json",
-                    "YOLOv8, on Colab's test set": "results_yolo_colab.json",
-                    "YOLOv8 for real photos (ChessReD)": "results_photo.json",
-                    "YOLOv8 for real photos (our own set)": "results_own.json"}
-    result_files = {k: v for k, v in result_files.items() if os.path.exists(os.path.join(ROOT, "docs", v))}
-    which = st.radio("Evaluation", list(result_files), horizontal=True) if result_files else None
-    path = os.path.join(ROOT, "docs", result_files[which]) if which else ""
-    if os.path.exists(path):
-        with open(path) as fh:
-            results = json.load(fh)
-        st.write(f"Detector evaluated: **{results['detector']}**")
-        for key, title in [("rectified_test", "Held-out rectified boards"),
-                           ("scenes_end_to_end", "Camera-like scenes (end to end)")]:
-            if key in results:
-                r = results[key]
-                st.subheader(title)
-                cols = st.columns(5)
-                cols[0].metric("Precision", f"{r['piece_precision']:.3f}")
-                cols[1].metric("Recall", f"{r['piece_recall']:.3f}")
-                cols[2].metric("Per-square acc.", f"{r['per_square_accuracy']:.3f}")
-                cols[3].metric("Exact-board acc.", f"{r['exact_board_accuracy']:.3f}")
-                cols[4].metric("Inference", f"{r['mean_inference_ms']} ms")
-                pc = pd.DataFrame(r["per_class"]).T.reset_index(names="class")
-                st.dataframe(pc, hide_index=True, width="stretch")
-        for key, title in [("orientation_auto", "Real photos, end to end (orientation found automatically)"),
-                           ("orientation_set", "Real photos, end to end (orientation given)")]:
-            if key in results:
-                r = results[key]
-                st.subheader(f"{title}: {r['boards']} held-out photos")
-                cols = st.columns(5)
-                cols[0].metric("Precision", f"{r['piece_precision']:.3f}")
-                cols[1].metric("Recall", f"{r['piece_recall']:.3f}")
-                cols[2].metric("Per-square acc.", f"{r['per_square_accuracy']:.3f}")
-                cols[3].metric("Exact-board acc.", f"{r['exact_board_accuracy']:.3f}")
-                cols[4].metric("At most 1 error", f"{r['at_most_1_error']:.3f}")
-        if "board_found_rate" in results:
-            st.caption(f"Board found in {results['board_found_rate']:.0%} of photos · "
-                       f"{results['mean_total_ms']} ms per photo on Colab's CPU · "
-                       f"confidence threshold {results['conf']}")
-    else:
-        st.info("Run `python scripts/evaluate.py` to produce metrics.")
-    st.caption(f"PyTorch available: {torch_available()} · WebRTC available: {HAVE_WEBRTC}")

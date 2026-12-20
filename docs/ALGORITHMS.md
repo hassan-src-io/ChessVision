@@ -52,12 +52,13 @@ frame on the laptop CPU.
 
 | Back-end | Model | When it is used |
 |---|---|---|
-| `SquareClassifierDetector` | per-square classifier: hand-written HOG + MLP in NumPy | default |
-| `YoloOnnxDetector` | YOLOv8n trained with Ultralytics on Colab, exported to ONNX, run with OpenCV DNN, NMS via `cv2.dnn.NMSBoxes` | chosen in the sidebar |
-| `YoloOnnxDetector` with `input = "photo"` | YOLOv8n trained on real photos of 3-D pieces; runs on the whole photo (section 5) | chosen in the sidebar |
-| `UltralyticsDetector` | the same model as a `.pt` file | chosen in the sidebar, if `models/chessvision_yolo.pt` exists and PyTorch loads |
+| `SquareClassifierDetector` | per-square classifier: hand-written HOG + MLP in NumPy | flat boards: scripts and tests |
+| `YoloOnnxDetector` | YOLOv8n trained with Ultralytics on Colab, exported to ONNX, run with OpenCV DNN, NMS via `cv2.dnn.NMSBoxes` | flat boards: scripts and tests |
+| `YoloOnnxDetector` with `input = "photo"` | YOLOv8n trained on real photos of 3-D pieces; runs on the whole photo (section 5) | **the app** |
+| `UltralyticsDetector` | the same model as a `.pt` file | scripts, if `models/chessvision_yolo.pt` exists and PyTorch loads |
 
-The classifier is the default because it scores best on the project's test set. YOLO is far more
+The app reads real pieces, so it uses only the photo model. Of the two detectors for flat boards, the classifier
+scores best on the project's test set. YOLO is far more
 accurate on the glyph fonts it was trained on, but generalises poorly to unseen ones (see the README).
 
 **Square classifier.** The rectified board is cut into 64 cells. Each cell is described by 1061 features:

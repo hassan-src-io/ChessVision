@@ -87,7 +87,9 @@ def recommend_move(fen: str, think_time: float = 0.5, fallback_depth: int = 3,
             note = f"Stockfish failed ({exc}); used built-in search."
         else:  # pragma: no cover
             note = ""
+    elif not prefer_stockfish:
+        note = "Stockfish is switched off; used the built-in alpha-beta search."
     else:
-        note = "Stockfish not found; used built-in alpha-beta search."
+        note = "Stockfish not found; used the built-in alpha-beta search."
     r = alphabeta_best_move(fen, depth=fallback_depth)
     return EngineMove("alpha-beta", r.move, r.uci, f"{r.score / 100:+.2f}", r.depth, r.pv, r.nodes, note)

@@ -9,6 +9,3 @@ pytest>=8.0
 
 # YOLO training / .pt inference (needs PyTorch)
 ultralytics>=8.2
-
-# Optional live video in the dashboard (needs PyAV)
-streamlit-webrtc>=0.47

@@ -37,3 +37,13 @@ def test_recommend_move_returns_legal_move():
     assert chess.Move.from_uci(r.uci) in chess.Board("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1").legal_moves
     if find_stockfish() is None:
         assert r.source == "alpha-beta"
+
+
+def test_message_says_why_the_built_in_search_was_used(monkeypatch):
+    import chessvision.engine as engine
+    fen = "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"
+    off = recommend_move(fen, fallback_depth=1, prefer_stockfish=False)
+    assert off.source == "alpha-beta" and "switched off" in off.note
+    monkeypatch.setattr(engine, "find_stockfish", lambda: None)
+    missing = recommend_move(fen, fallback_depth=1)
+    assert missing.source == "alpha-beta" and "not found" in missing.note
