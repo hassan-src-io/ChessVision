@@ -107,7 +107,7 @@ The raw scores are in `docs/results_photo.json` (ChessReD) and `docs/results_own
 
 ### How the model was trained
 
-PyTorch is blocked on our laptop, so we trained on Google Colab's free T4 GPU and run the exported ONNX model with
+We trained on Google Colab's free T4 GPU and run the exported ONNX model with
 OpenCV. There were three steps at 832 px:
 
 1. 50 epochs on 1,442 photos from ChessReD, starting from pretrained YOLOv8n weights.
