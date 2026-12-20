@@ -14,6 +14,8 @@ from .detector import Detection, YoloDetector
 from .fen import BoardMatrix, board_to_placement, square_name
 from .square_mapping import base_anchor, build_board, cell_to_matrix, guess_orientation, one_king_per_side, project_points
 
+FAINT = 0.05        # lowest confidence at which a missing king is looked for
+
 
 @dataclass
 class PipelineResult:
@@ -44,20 +46,22 @@ def analyze(image: np.ndarray, detector: YoloDetector, *, corners: Optional[np.n
     t1 = time.perf_counter()
     # 3-D pieces: detect in the photo, then project each piece's base onto the board.
     _, H = warp_board(image, corners, size)
-    photo_dets = detector.detect(image, conf=conf)
-    anchors = project_points([base_anchor(d.box) for d in photo_dets], H)
+    # Faint detections are only used to find a king that is missing otherwise.
+    seen = detector.detect(image, conf=min(conf, FAINT))
+    anchors = project_points([base_anchor(d.box) for d in seen], H)
     r = size / 32.0
-    dets = [replace(d, box=(x - r, y - r, x + r, y + r)) for d, (x, y) in zip(photo_dets, anchors)]
-    dets = one_king_per_side(dets, size)
-    photo_dets = [replace(p, symbol=d.symbol, corrected_from=d.corrected_from)
-                  for p, d in zip(photo_dets, dets)]
+    on_board = [replace(d, box=(x - r, y - r, x + r, y + r)) for d, (x, y) in zip(seen, anchors)]
+    n = sum(d.confidence >= conf for d in seen)         # sorted, so the first n are the confident ones
+    dets = one_king_per_side(on_board[:n], size, weak=on_board[n:])
+    photo_box = {d.box: p.box for d, p in zip(on_board, seen)}
+    photo_dets = [replace(d, box=photo_box[d.box]) for d in dets]
     timings["piece_detection"] = (time.perf_counter() - t1) * 1000
 
     if orientation == "auto":
         orient = guess_orientation(dets, size, light_square_parity(warped))
     else:
         orient = int(orientation)
-    board, table, conflicts = build_board(dets, size, orient, min_conf=conf)
+    board, table, conflicts = build_board(dets, size, orient)
     timings["total"] = (time.perf_counter() - t0) * 1000
     return PipelineResult(True, "", corners, warped, dets, board, table, conflicts, orient,
                           board_to_placement(board), timings, photo_dets)

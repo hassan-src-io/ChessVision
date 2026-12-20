@@ -107,7 +107,7 @@ def main() -> None:
             continue
         found += 1
         auto_rows.append(compare(res.board, truth))
-        best = max((compare(build_board(res.detections, 640, o, min_conf=args.conf)[0], truth)
+        best = max((compare(build_board(res.detections, 640, o)[0], truth)
                     for o in ORIENTATIONS), key=lambda r: r["correct"])
         set_rows.append(best)
         if (i + 1) % 25 == 0:

@@ -42,8 +42,8 @@ Then open http://localhost:8501.
 1. Install **IP Webcam** on an Android phone, open it and tap **Start server**.
 2. Connect the phone and the computer to the same Wi-Fi network.
 3. In the app, type the address the phone shows under **Phone address**, for example `192.168.1.5:8080`.
-4. Stand on White's side and hold the phone at about 45 degrees with the whole board in view. Turn on
-   **Live preview** if you want to aim; it draws the board outline it finds.
+4. The **live preview** starts by itself once the phone answers, and draws the board outline it finds. Stand on White's
+   side and hold the phone at about 45 degrees with the whole board in view.
 5. Press **Take photo (full resolution)**.
 6. Check the pieces, fix any wrong square, set **Side to move**, and press **Recommend a move**.
 
@@ -83,19 +83,21 @@ and placing them on squares. White's side is given, as you can do in the sidebar
 
 | Metric | 400 public photos (ChessReD) | 16 photos of our own set |
 |---|---|---|
-| Squares read correctly | 99.8% | 98.0% |
-| Boards with no mistake | 96.3% | 37.5% |
-| Boards with at most 1 wrong square | 98.5% | 62.5% |
-| Wrong squares per board, on average | 0.15 | 1.25 |
-| Piece precision | 0.996 | 0.952 |
-| Piece recall | 0.994 | 0.941 |
+| Squares read correctly | 99.8% | 98.4% |
+| Boards with no mistake | 96.3% | 43.8% |
+| Boards with at most 1 wrong square | 98.5% | 68.8% |
+| Wrong squares per board, on average | 0.15 | 1.00 |
+| Piece precision | 0.996 | 0.964 |
+| Piece recall | 0.994 | 0.953 |
 
 How to read them:
 
 * **Squares read correctly** counts empty squares too, so it is always higher than the piece scores.
-* **Our own set is a small, hard test.** Of its 16 photos, 11 show pieces scattered at random, and those hold 18 of
-  the 20 wrong squares. The 5 photos of a normal game position hold the other 2.
-* **White's side matters.** If the app has to guess it, 99.1% of squares are right on ChessReD but only 80.8% on our own
+* **Our own set is a small, hard test.** Of its 16 photos, 11 show pieces scattered at random, and those hold 14 of
+  the 16 wrong squares. The 5 photos of a normal game position hold the other 2.
+* **Chess rules help.** Making sure each side has exactly one king cut the wrong squares on our own set from 22 to 16.
+  The ChessReD scores were measured before we added the rule for a *missing* king.
+* **White's side matters.** If the app has to guess it, 99.1% of squares are right on ChessReD but only 81.1% on our own
   set, because scattered pieces give few clues. The app says what it guessed, so you can change it.
 * **The board was found in all 416 photos.**
 * **Training on our own set was worth it.** Before it, 85.9% of squares were right on 11 of these 16 photos.
@@ -122,8 +124,11 @@ around every piece. The full recipe is in [`scripts/colab_train_yolo.md`](script
 * **Chess sets.** The model learned two sets, ChessReD's and ours. Other sets will probably be read less well until a few dozen
   photos of them are added.
 * **Similar pieces.** Bishops, queens, kings and rooks can be confused, above all from high above.
-* **Two kings of one colour.** The app keeps the one it is surer about, changes the other to its next best guess and
-  shows a warning. That guess can be wrong, so check both squares.
+* **One king per side.** If a side seems to have two kings, the app keeps the one it is surer about and changes the other
+  to its next best guess. If a side has none, the likeliest piece becomes the king. Both show a warning, and the guess can
+  be wrong (a missing king was placed correctly in 5 of 6 test photos), so check those squares.
+* **Photos from the side.** You can set White or Black at the bottom. Only the automatic guess handles other angles, so take
+  the photo from White's or Black's side.
 * **The board.** The whole board must be in view. If it isn't found correctly, set its corners by hand in the sidebar.
 * **What a photo can't show.** Whose turn it is, castling rights, en passant and the clocks come from the user.
 * **The search demos** treat both players' moves as ordinary steps, so they show that a goal *can* be reached, not that
@@ -156,7 +161,7 @@ chessvision/
 models/                     the trained model (ONNX)
 scripts/                    preparing photos, training, export, scoring and benchmarks
 docs/                       algorithms, scores, search comparison and the picture above
-tests/                      87 tests, including real photos of our board
+tests/                      89 tests, including real photos of our board
 ```
 
 Run the tests with `.venv\Scripts\python -m pytest`.

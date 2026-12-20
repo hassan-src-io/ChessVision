@@ -75,6 +75,19 @@ def stop_preview() -> None:
     st.session_state.preview = False
 
 
+def connect_phone() -> None:
+    """When the address changes: if the phone answers, start the live preview."""
+    st.session_state.phone_error = None
+    st.session_state.preview = False
+    if not st.session_state.phone_address.strip():
+        return
+    try:
+        st.session_state.last_frame = grab_ip_webcam_photo(st.session_state.phone_address)
+        st.session_state.preview = True
+    except (RuntimeError, ValueError) as exc:
+        st.session_state.phone_error = str(exc)
+
+
 def use_saved_photo() -> None:
     """Analyse the chosen file as if the phone had just taken it."""
     saved = st.session_state.saved_photo
@@ -112,9 +125,8 @@ with st.sidebar:
                    "Set STOCKFISH_PATH or put the binary in ./engines/.")
     st.divider()
     conf = st.slider("Confidence threshold", 0.05, 0.95, 0.35, 0.05)
-    orient_label = st.selectbox("Board orientation", ["auto", "white at bottom (0°)", "white on right (90°)",
-                                                      "black at bottom (180°)", "white on left (270°)"])
-    orientation = "auto" if orient_label == "auto" else int(orient_label.split("(")[1].rstrip("°)"))
+    orient_label = st.selectbox("Board orientation", ["auto", "white at bottom", "black at bottom"])
+    orientation = {"auto": "auto", "white at bottom": 0, "black at bottom": 180}[orient_label]
     manual = st.checkbox("Set board corners manually")
 
 # ------------------------------------------------------------------ input
@@ -122,18 +134,25 @@ st.header("1 · Capture")
 st.caption("On the phone: open **IP Webcam**, tap *Start server*, and type the address it shows. "
            "The phone and this computer must be on the same Wi-Fi. Hold the phone at about 45 degrees, "
            "with the whole board in view.")
-addr = st.text_input("Phone address", placeholder="192.168.1.5:8080")
+addr = st.text_input("Phone address", placeholder="192.168.1.5:8080", key="phone_address",
+                     on_change=connect_phone)
 video_src = None
 if addr.strip():
     try:
         video_src = ip_webcam_video_url(addr)
-    except ValueError as exc:
-        st.error(str(exc))
+    except ValueError:
+        pass                    # connect_phone has already explained the problem
+    if st.session_state.get("phone_error"):
+        st.error(st.session_state.phone_error)
     if video_src and st.button("Take photo (full resolution)", type="primary", on_click=stop_preview):
         try:
             st.session_state.last_frame = grab_ip_webcam_photo(addr)
         except RuntimeError as exc:
             st.error(str(exc))
+        else:
+            if st.session_state.get("phone_error"):     # the phone answers now
+                st.session_state.phone_error = None
+                st.rerun()
 run = st.toggle("Live preview (press Take photo when the board is in view)", key="preview",
                 disabled=video_src is None)
 with st.expander("Use a saved photo instead"):
@@ -206,7 +225,7 @@ if image is not None and detector is not None:
                          caption="Board outline and pieces" if res.photo_detections else "Detected board outline")
             with c2:
                 st.image(to_rgb(annotate(res.warped, res.detections, res.orientation)),
-                         caption=f"Rectified board · orientation {res.orientation}°"
+                         caption="Rectified board"
                          + (" · dots = projected piece bases" if res.photo_detections else ""), width="stretch")
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Pieces", len(res.table))
@@ -217,12 +236,19 @@ if image is not None and detector is not None:
             if orientation == "auto" and res.photo_detections:
                 side_seen = {0: "at the bottom", 90: "on the right", 180: "at the top", 270: "on the left"}
                 st.info(f"The app guessed that White's side is **{side_seen[res.orientation]}** of the photo. "
-                        "If that is wrong, set **Board orientation** in the sidebar.")
+                        "If that is wrong, take the photo from White's or Black's side and set **Board orientation** "
+                        "in the sidebar.")
             for sq, d in res.table.items():
-                if d.corrected_from:
-                    st.warning(f"{sq} looked like a second {SYMBOL_TO_NAME[d.corrected_from].replace('_', ' ')}, so it "
-                               f"was changed to the next best guess: {SYMBOL_TO_NAME[d.symbol].replace('_', ' ')}. "
-                               "Please check both squares.")
+                name = SYMBOL_TO_NAME[d.symbol].replace("_", " ")
+                before = SYMBOL_TO_NAME[d.corrected_from].replace("_", " ") if d.corrected_from else ""
+                if d.symbol in "Kk" and before:
+                    st.warning(f"No {name} was found, so the likeliest piece became it: {sq} (read as {before}). "
+                               "Please check it.")
+                elif d.symbol in "Kk" and d.confidence < conf:
+                    st.warning(f"The {name} was hard to see. The app thinks it is on {sq}. Please check it.")
+                elif before:
+                    st.warning(f"{sq} looked like a second {before}, so it was changed to the next best guess: "
+                               f"{name}. Please check both squares.")
             with st.expander("Detections (sorted by confidence)"):
                 rows = [{"square": sq, "piece": SYMBOL_TO_NAME[d.symbol], "symbol": d.symbol,
                          "confidence": round(d.confidence, 3)} for sq, d in res.table.items()]
@@ -282,6 +308,7 @@ with left:
                         st.session_state.en_passant.strip() or "-",
                         st.session_state.halfmove, st.session_state.fullmove)
     fen = board_to_fen(board_matrix, meta)
+    st.markdown("**FEN Notation:**")
     st.code(fen, language=None)
     ok, problems = validate_fen(fen)
     if ok:

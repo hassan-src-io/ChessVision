@@ -50,7 +50,7 @@ def test_phone_photo_is_captured_and_analysed(phone):
     at = run(AppTest.from_file(APP, default_timeout=60))
     by_label(at.text_input, "Phone address").set_value(phone)
     run(at)
-    by_label(at.toggle, "Live preview (press Take photo when the board is in view)").set_value(True)
+    assert at.session_state["preview"] is True                       # on by itself once the phone answers
     by_label(at.button, "Take photo (full resolution)").click()     # must also stop the preview
     run(at)
     assert at.session_state["preview"] is False
@@ -75,6 +75,8 @@ def test_unreachable_phone_gives_a_message():
     at = run(AppTest.from_file(APP, default_timeout=60))
     by_label(at.text_input, "Phone address").set_value("127.0.0.1:9")
     run(at)
+    assert at.session_state["preview"] is False
+    assert any("Could not reach the phone" in e.value for e in at.error)
     by_label(at.button, "Take photo (full resolution)").click()
     run(at)
     assert any("Could not reach the phone" in e.value for e in at.error)
@@ -128,3 +130,9 @@ def test_removed_options_and_new_defaults():
     assert by_label(at.selectbox, "Piece detector") is None
     assert [t.label for t in at.tabs] == ["Best move", "Search algorithms (BFS / DFS / Greedy)"]
     assert by_label(at.slider, "Stockfish think time (s)").value == 2.0
+
+
+def test_orientation_choices_and_fen_label():
+    at = run(AppTest.from_file(APP, default_timeout=60))
+    assert by_label(at.selectbox, "Board orientation").options == ["auto", "white at bottom", "black at bottom"]
+    assert any(m.value == "**FEN Notation:**" for m in at.markdown)

@@ -133,21 +133,24 @@ def build_board(detections: Sequence, size: float, orientation: int = 0,
     return board, table, conflicts
 
 
-def one_king_per_side(detections: Sequence, size: float) -> List:
+def one_king_per_side(detections: Sequence, size: float, weak: Sequence = ()) -> List:
     """Apply the rule that each side has exactly one king.
 
     ``detections`` must be sorted by confidence (highest first). The first king
     of each colour that gets a square stays; any other becomes the detector's
-    next best guess for that piece. The confidence is kept, because a piece is
-    still certainly there, and ``corrected_from`` records the change. One pass,
-    O(n * classes). Detections without class scores are left alone.
+    next best guess for that piece. If a colour then has no king, the likeliest
+    candidate becomes one: a king in ``weak`` (detections below the confidence
+    limit) on an empty square, or the piece of that colour with the highest king
+    score. The confidence is kept, because a piece is still certainly there, and
+    ``corrected_from`` records a changed symbol. Two passes, O(n * classes).
+    Detections without class scores are left alone.
     """
     out: List = []
-    taken, kings = set(), set()
+    taken, kings = {}, set()                # taken: cell -> index in out
     for det in detections:
         cell = pixel_to_cell(*detection_anchor(det.box), size)
         if cell is not None and cell not in taken:
-            taken.add(cell)
+            taken[cell] = len(out)
             if det.symbol in kings and det.scores:
                 best = max((i for i, s in enumerate(CLASS_SYMBOLS) if s not in "Kk"),
                            key=lambda i: det.scores[i])
@@ -155,6 +158,22 @@ def one_king_per_side(detections: Sequence, size: float) -> List:
             elif det.symbol in "Kk":
                 kings.add(det.symbol)
         out.append(det)
+
+    for king in "Kk":
+        k = CLASS_SYMBOLS.index(king)
+        on_board = [i for i in taken.values()
+                    if out[i].symbol not in "Kk" and out[i].scores and out[i].symbol.isupper() == king.isupper()]
+        if king in kings or not on_board:       # a colour with no pieces at all is left alone
+            continue
+        i = max(on_board, key=lambda i: out[i].scores[k])
+        free = [d for d in weak if d.symbol == king
+                and pixel_to_cell(*detection_anchor(d.box), size) not in (None, *taken)]
+        faint = max(free, key=lambda d: d.confidence, default=None)
+        if faint is not None and faint.confidence >= out[i].scores[k]:
+            taken[pixel_to_cell(*detection_anchor(faint.box), size)] = len(out)
+            out.append(faint)
+        else:
+            out[i] = replace(out[i], symbol=king, corrected_from=out[i].corrected_from or out[i].symbol)
     return out
 
 

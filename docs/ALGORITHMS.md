@@ -79,9 +79,10 @@ stable and O(n log n).
   check that it is a bijection and that it agrees with `matrix_to_cell`.
 * `build_board`: walks the confidence-sorted detections. A **hash table** (`dict`) keyed by square name
   keeps the first, most confident, piece per square and records the rest as conflicts. O(n).
-* `one_king_per_side`: each side has exactly one king. One pass over the sorted detections with
-  two **hash sets** (squares taken, king colours seen): a second king becomes the detector's next best class
-  for that piece. O(n · 12).
+* `one_king_per_side`: each side has exactly one king. One pass over the sorted detections with a **hash table**
+  (squares taken) and a **hash set** (king colours seen) turns a second king into the detector's next best class for
+  that piece. If a colour then has no king, a linear **maximum search** picks the likeliest one: a faint king on an empty
+  square, or the piece of that colour with the highest king score. O(n · 12).
 * `guess_orientation` uses two cues:
   1. **Square colour.** h1 is always a light square. `light_square_parity` compares the median
      brightness of the two checkerboard colour classes, which picks between {0°, 180°} and {90°, 270°}.

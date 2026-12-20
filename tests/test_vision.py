@@ -147,6 +147,30 @@ def test_one_king_per_side():
     assert one_king_per_side(dup, 640) == dup and one_king_per_side(off, 640) == off
 
 
+def test_each_side_gets_a_king():
+    from chessvision.constants import CLASS_SYMBOLS
+    from chessvision.detector import Detection
+    from chessvision.square_mapping import one_king_per_side
+
+    def det(symbol, conf, col, king_score=0.0):
+        scores = [0.0] * 12
+        scores[CLASS_SYMBOLS.index("K" if symbol.isupper() else "k")] = king_score
+        scores[CLASS_SYMBOLS.index(symbol)] = conf
+        return Detection(symbol, conf, (col * 80 + 30, 30, col * 80 + 50, 50), tuple(scores))
+
+    dets = [det("K", 0.9, 0), det("r", 0.9, 1, 0.01), det("q", 0.8, 2, 0.05)]
+    out = one_king_per_side(dets, 640)
+    assert [d.symbol for d in out] == ["K", "r", "k"] and out[2].corrected_from == "q"
+    # A faint king on an empty square wins over a piece that looks less like a king.
+    out = one_king_per_side(dets, 640, weak=[det("k", 0.2, 5)])
+    assert [d.symbol for d in out] == ["K", "r", "q", "k"] and out[3].corrected_from is None
+    # ... but not on a square that is already taken.
+    out = one_king_per_side(dets, 640, weak=[det("k", 0.2, 1)])
+    assert [d.symbol for d in out] == ["K", "r", "k"]
+    # No black pieces at all: nothing to choose from.
+    assert one_king_per_side(dets[:1], 640) == dets[:1]
+
+
 def test_photo_base_anchor_projects_onto_square():
     from chessvision.board_detection import warp_board
     from chessvision.square_mapping import base_anchor, pixel_to_square, project_points
