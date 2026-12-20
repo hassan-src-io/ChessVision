@@ -7,3 +7,5 @@ data/
 engines/
 *.log
 .streamlit/secrets.toml
+*.pt
+.claude/

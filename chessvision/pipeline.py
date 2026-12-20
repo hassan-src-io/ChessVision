@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from .board_detection import detect_and_warp, light_square_parity, warp_board
-from .detector import BaseDetector, Detection
+from .detector import Detection, YoloDetector
 from .fen import BoardMatrix, board_to_placement, square_name
 from .square_mapping import base_anchor, build_board, cell_to_matrix, guess_orientation, one_king_per_side, project_points
 
@@ -31,36 +31,26 @@ class PipelineResult:
     photo_detections: List[Detection] = field(default_factory=list)   # boxes in the raw photo
 
 
-def analyze(image: np.ndarray, detector: BaseDetector, *, corners: Optional[np.ndarray] = None,
+def analyze(image: np.ndarray, detector: YoloDetector, *, corners: Optional[np.ndarray] = None,
             orientation: Union[str, int] = "auto", conf: float = 0.35, size: int = 640,
-            rectified: bool = False, refine: bool = True) -> PipelineResult:
+            refine: bool = True) -> PipelineResult:
     t0 = time.perf_counter()
     timings: Dict[str, float] = {}
-    if rectified:
-        warped = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
-        h, w = image.shape[:2]
-        corners = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float32)
-    else:
-        warped, corners = detect_and_warp(image, size=size, corners=corners, refine=refine)
-        if warped is None:
-            return PipelineResult(False, "Board not found. Adjust the camera, or set the corners manually.")
+    warped, corners = detect_and_warp(image, size=size, corners=corners, refine=refine)
+    if warped is None:
+        return PipelineResult(False, "Board not found. Adjust the camera, or set the corners manually.")
     timings["board_detection"] = (time.perf_counter() - t0) * 1000
 
     t1 = time.perf_counter()
-    photo_dets: List[Detection] = []
-    anchors = None
-    if detector.input == "photo" and not rectified:
-        # 3-D pieces: detect in the photo, then project each piece's base onto the board.
-        _, H = warp_board(image, corners, size)
-        photo_dets = detector.detect(image, conf=conf)
-        anchors = project_points([base_anchor(d.box) for d in photo_dets], H)
-        r = size / 32.0
-        dets = [replace(d, box=(x - r, y - r, x + r, y + r)) for d, (x, y) in zip(photo_dets, anchors)]
-        dets = one_king_per_side(dets, size)
-        photo_dets = [replace(p, symbol=d.symbol, corrected_from=d.corrected_from)
-                      for p, d in zip(photo_dets, dets)]
-    else:
-        dets = detector.detect(warped, conf=conf)
+    # 3-D pieces: detect in the photo, then project each piece's base onto the board.
+    _, H = warp_board(image, corners, size)
+    photo_dets = detector.detect(image, conf=conf)
+    anchors = project_points([base_anchor(d.box) for d in photo_dets], H)
+    r = size / 32.0
+    dets = [replace(d, box=(x - r, y - r, x + r, y + r)) for d, (x, y) in zip(photo_dets, anchors)]
+    dets = one_king_per_side(dets, size)
+    photo_dets = [replace(p, symbol=d.symbol, corrected_from=d.corrected_from)
+                  for p, d in zip(photo_dets, dets)]
     timings["piece_detection"] = (time.perf_counter() - t1) * 1000
 
     if orientation == "auto":
@@ -91,7 +81,7 @@ def draw_corners(image: np.ndarray, corners: np.ndarray) -> np.ndarray:
 
 
 def draw_detections(image: np.ndarray, dets: List[Detection]) -> np.ndarray:
-    """Draw piece boxes on the raw photo (used by the photo detector)."""
+    """Draw piece boxes on the raw photo."""
     out = image.copy()
     t = max(2, image.shape[1] // 400)
     for d in dets:

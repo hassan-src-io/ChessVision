@@ -108,8 +108,8 @@ def write_yaml(folder: str, train: str, val: str) -> None:
 
 def label(args) -> None:
     from chessvision.detector import load_detector
-    det = load_detector("photo")
-    if det is None or det.input != "photo":
+    det = load_detector()
+    if det is None:
         sys.exit("models/chessvision_yolo_photo.onnx is missing.")
     files = sorted(f for f in glob.glob(os.path.join(args.photos, "**", "*"), recursive=True)
                    if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp")))

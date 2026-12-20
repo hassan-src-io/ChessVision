@@ -1,14 +1,9 @@
 import os
-import random
 
 import numpy as np
 import pytest
 
-from chessvision.board_detection import (detect_and_warp, light_square_parity, order_corners,
-                                         warp_board)
-from chessvision.features import cell_features, hog
-from chessvision.mlp import MLP
-from chessvision.synth import random_position, render_board, render_scene, to_yolo_lines
+from chessvision.board_detection import light_square_parity, order_corners, warp_board
 
 
 def test_order_corners():
@@ -16,34 +11,12 @@ def test_order_corners():
     assert order_corners(pts).tolist() == [[0, 0], [100, 0], [100, 100], [0, 100]]
 
 
-def test_render_board_labels_match_fen():
-    rng = random.Random(0)
-    fen = random_position(rng)
-    rb = render_board(fen, 640, 0, rng)
-    n_pieces = sum(ch.isalpha() for ch in fen)
-    assert len(rb.labels) == n_pieces
-    for line in to_yolo_lines(rb.labels, 640):
-        cls, cx, cy, w, h = line.split()
-        assert 0 <= int(cls) < 12 and all(0 <= float(v) <= 1 for v in (cx, cy, w, h))
-
-
-@pytest.mark.parametrize("seed", range(6))
-def test_board_localisation_on_synthetic_scenes(seed):
-    rng = random.Random(100 + seed)
-    rb = render_board(random_position(rng), 640, 0, rng)
-    scene = render_scene(rb, rng)
-    warped, corners = detect_and_warp(scene.image, 640)
-    assert warped is not None
-    side = np.linalg.norm(scene.corners[0] - scene.corners[1])
-    err = np.mean(np.linalg.norm(corners - scene.corners, axis=1)) / side
-    assert err < 0.03, f"corner error {err:.3f}"
-
-
 def test_light_square_parity():
-    rng = random.Random(5)
-    rb = render_board("8/8/8/8/8/8/8/8", 640, 0, rng)
-    assert light_square_parity(rb.image) is True
-    assert light_square_parity(np.rot90(rb.image).copy()) is False
+    rows, cols = np.indices((640, 640)) // 80
+    board = np.where((rows + cols) % 2, 60, 200).astype(np.uint8)      # h1, bottom right, is light
+    board = np.dstack([board] * 3)
+    assert light_square_parity(board) is True
+    assert light_square_parity(np.rot90(board).copy()) is False
 
 
 def test_warp_identity():
@@ -53,45 +26,24 @@ def test_warp_identity():
     assert np.abs(warped.astype(int) - img.astype(int)).mean() < 1
 
 
-def test_features_shape():
-    assert hog(np.zeros((48, 48), np.uint8)).shape == (900,)
-    assert cell_features(np.zeros((80, 80, 3), np.uint8)).shape == (1061,)
+PHOTOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photos")
+# Phone photos of our own set taken through the app; the model never trained on them.
+POSITIONS = {
+    "position1.jpg": "rnb1kbnr/ppp1pppp/8/q7/8/2N5/PPPP1PPP/R1BQKBNR",
+    "position2.jpg": "rn2kb1r/pp2pppp/2p2n2/q4b2/2BP4/2N2N2/PPP2PPP/R1BQK2R",
+    "position3.jpg": "6k1/5ppp/8/8/8/8/5PPP/3R2K1",
+}
 
 
-def test_mlp_learns_simple_problem(tmp_path):
-    rng = np.random.default_rng(0)
-    X = rng.normal(size=(600, 2)).astype(np.float32)
-    y = ((X[:, 0] * X[:, 1]) > 0).astype(np.int64)  # XOR-like quadrants
-    m = MLP(2, [32], 2, seed=0)
-    m.fit(X, y, epochs=60, batch=32, lr=0.01, verbose=False)
-    assert (m.predict(X) == y).mean() > 0.9
-    path = tmp_path / "m.npz"
-    m.save(str(path))
-    m2 = MLP.load(str(path))
-    assert np.allclose(m.predict_proba(X), m2.predict_proba(X))
-
-
-MODEL = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "square_mlp.npz")
-
-
-@pytest.mark.skipif(not os.path.exists(MODEL), reason="square classifier not trained")
-def test_pipeline_end_to_end():
-    from chessvision.detector import SquareClassifierDetector
+@pytest.mark.parametrize("name", POSITIONS)
+@pytest.mark.parametrize("orientation", [0, "auto"])
+def test_real_photo_end_to_end(name, orientation):
+    import cv2
+    from chessvision.detector import load_detector
     from chessvision.pipeline import analyze
 
-    det = SquareClassifierDetector(MODEL)
-    rng = random.Random(42)
-    correct = total = 0
-    for _ in range(5):
-        fen = random_position(rng)
-        rb = render_board(fen, 640, 0, rng)
-        res = analyze(render_scene(rb, rng).image, det, orientation=0)
-        assert res.ok
-        from chessvision.fen import placement_to_board
-        truth = placement_to_board(fen)
-        correct += sum(res.board[r][c] == truth[r][c] for r in range(8) for c in range(8))
-        total += 64
-    assert correct / total > 0.95
+    res = analyze(cv2.imread(os.path.join(PHOTOS, name)), load_detector(), orientation=orientation)
+    assert res.ok and res.placement == POSITIONS[name]
 
 
 def test_yolo_postprocess_decodes_and_suppresses():
@@ -101,10 +53,10 @@ def test_yolo_postprocess_decodes_and_suppresses():
     out[0, :4, 0] = [52, 52, 40, 40]; out[0, 4 + 4, 0] = 0.9
     out[0, :4, 1] = [53, 53, 40, 40]; out[0, 4 + 4, 1] = 0.6
     out[0, :4, 2] = [364, 364, 40, 40]; out[0, 4 + 11, 2] = 0.8
-    dets = yolo_postprocess(out, 832, 832, 416, conf=0.25, iou=0.5)
+    dets = yolo_postprocess(out, conf=0.25, iou=0.5, scale=0.5)
     assert [d.symbol for d in dets] == ["Q", "k"]
     x1, y1, x2, y2 = dets[0].box
-    assert abs(x1 - 64) < 1e-3 and abs(x2 - 144) < 1e-3  # scaled by 832/416
+    assert abs(x1 - 64) < 1e-3 and abs(x2 - 144) < 1e-3  # the photo was halved
 
 
 def test_ip_webcam_urls():
@@ -155,12 +107,9 @@ def test_grab_ip_webcam_photo_from_local_server():
         grab_ip_webcam_photo(f"127.0.0.1:{server.server_port}", timeout=1)
 
 
-def test_available_detectors_default_first():
-    from chessvision.detector import DEFAULT_ORDER, available_detectors, load_detector
-    kinds = available_detectors()
-    assert kinds == [k for k in DEFAULT_ORDER if k in kinds]
-    if kinds:
-        assert load_detector() is not None
+def test_missing_model_gives_none(tmp_path):
+    from chessvision.detector import load_detector
+    assert load_detector(str(tmp_path / "missing.onnx")) is None
 
 
 def test_letterbox_roundtrip():
@@ -171,7 +120,7 @@ def test_letterbox_roundtrip():
     # A box centred at photo (300, 150), 60x60, expressed in model coordinates.
     out = np.zeros((1, 16, 1), np.float32)
     out[0, :4, 0] = [300 * s + px, 150 * s + py, 60 * s, 60 * s]; out[0, 4, 0] = 0.9
-    (d,) = yolo_postprocess(out, 0, 0, 416, scale=s, pad=(px, py))
+    (d,) = yolo_postprocess(out, scale=s, pad=(px, py))
     assert np.allclose(d.box, (270, 120, 330, 180), atol=1e-3)
 
 

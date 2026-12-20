@@ -1,19 +1,15 @@
 """The dashboard works from a phone photo to a position, with a local server standing in for the phone."""
 import os
-import random
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-import cv2
 import pytest
-
-from chessvision.detector import available_detectors
-from chessvision.synth import render_board, render_scene
 
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
+PHOTOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photos")
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
 
 
@@ -29,10 +25,9 @@ def run(at):
 
 @pytest.fixture
 def phone():
-    """A fake IP Webcam that returns one picture of a board at /shot.jpg."""
-    rng = random.Random(3)
-    scene = render_scene(render_board(START, 640, 0, rng), rng).image
-    jpg = cv2.imencode(".jpg", scene)[1].tobytes()
+    """A fake IP Webcam that returns a real photo of our board at /shot.jpg."""
+    with open(os.path.join(PHOTOS, "position1.jpg"), "rb") as fh:
+        jpg = fh.read()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -51,7 +46,6 @@ def phone():
     server.server_close()
 
 
-@pytest.mark.skipif("photo" not in available_detectors(), reason="photo model not present")
 def test_phone_photo_is_captured_and_analysed(phone):
     at = run(AppTest.from_file(APP, default_timeout=60))
     by_label(at.text_input, "Phone address").set_value(phone)
@@ -60,24 +54,21 @@ def test_phone_photo_is_captured_and_analysed(phone):
     by_label(at.button, "Take photo (full resolution)").click()     # must also stop the preview
     run(at)
     assert at.session_state["preview"] is False
-    assert at.session_state["last_frame"] is not None
-    assert at.session_state["result"].ok
+    assert at.code[0].value == "rnb1kbnr/ppp1pppp/8/q7/8/2N5/PPPP1PPP/R1BQKBNR w KQkq - 0 1"
 
 
 def test_saved_photo_is_a_backup_and_a_new_phone_photo_replaces_it(phone):
-    rng = random.Random(5)
-    other = render_scene(render_board("4k3/8/8/8/8/8/8/4K3", 640, 0, rng), rng).image
-    data = cv2.imencode(".png", other)[1].tobytes()
+    with open(os.path.join(PHOTOS, "position3.jpg"), "rb") as fh:
+        data = fh.read()
     at = run(AppTest.from_file(APP, default_timeout=60))
-    by_label(at.get("file_uploader"), "Photo of the board").set_value(("board.png", data, "image/png"))
+    by_label(at.get("file_uploader"), "Photo of the board").set_value(("board.jpg", data, "image/jpeg"))
     run(at)
-    assert (at.session_state["last_frame"] == other).all()
+    assert at.session_state["placement"] == "6k1/5ppp/8/8/8/8/5PPP/3R2K1"
     by_label(at.text_input, "Phone address").set_value(phone)
     run(at)
     by_label(at.button, "Take photo (full resolution)").click()
     run(at)
-    frame = at.session_state["last_frame"]
-    assert frame.shape != other.shape or (frame != other).any()
+    assert at.session_state["placement"].startswith("rnb1kbnr/")
 
 
 def test_unreachable_phone_gives_a_message():

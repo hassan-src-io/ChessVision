@@ -11,14 +11,6 @@ CLASS_NAMES = [
 SYMBOL_TO_CLASS = {s: i for i, s in enumerate(CLASS_SYMBOLS)}
 SYMBOL_TO_NAME = dict(zip(CLASS_SYMBOLS, CLASS_NAMES))
 
-# Unicode glyphs (filled set) used by the synthetic renderer and UI.
-SYMBOL_TO_GLYPH = {
-    "K": "♚", "Q": "♛", "R": "♜", "B": "♝", "N": "♞", "P": "♟",
-}
-OUTLINE_GLYPH = {
-    "K": "♔", "Q": "♕", "R": "♖", "B": "♗", "N": "♘", "P": "♙",
-}
-
 FILES = "abcdefgh"
 RANKS = "12345678"
 BOARD_SIZE = 8

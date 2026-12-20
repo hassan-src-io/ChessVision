@@ -10,7 +10,7 @@ Two orientation settings are reported:
 * ``set``: the orientation is given, as a user can do in the sidebar
   (measured as the best of the four orientations).
 
-    python scripts/evaluate_photos.py --data data/chessred --detector photo --out docs/results_photo.json
+    python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json
 """
 
 from __future__ import annotations
@@ -67,16 +67,15 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=os.path.join(ROOT, "data", "chessred"))
     ap.add_argument("--images", default=None, help="ChessReD root (default: from --data/source.json)")
-    ap.add_argument("--detector", default="photo")
     ap.add_argument("--conf", type=float, default=0.35)
     ap.add_argument("--limit", type=int, default=400)
     ap.add_argument("--gt-corners", action="store_true", help="use annotated corners (ChessReD2K only)")
     ap.add_argument("--out", default=os.path.join(ROOT, "docs", "results_photo.json"))
     args = ap.parse_args()
 
-    det = load_detector(args.detector)
-    if det is None or det.input != "photo":
-        sys.exit("No photo detector in ./models (models/chessvision_yolo_photo.onnx).")
+    det = load_detector()
+    if det is None:
+        sys.exit("No model in ./models (models/chessvision_yolo_photo.onnx).")
     with open(os.path.join(args.data, "meta_test.json"), encoding="utf8") as fh:
         meta = json.load(fh)
     images_root = args.images

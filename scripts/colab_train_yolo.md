@@ -39,7 +39,7 @@ is limited. So the work is split in two, with Google Drive in between:
    !mkdir -p /content/chessred && tar xf /content/drive/MyDrive/chessvision/chessred_subset.tar -C /content/chessred
    !cd /content && rm -rf ChessVision && git clone -q https://github.com/hassan-src-io/ChessVision && pip -q install ultralytics python-chess
    !mkdir -p /content/drive/MyDrive/chessvision/runs && ln -s /content/drive/MyDrive/chessvision/runs /content/ChessVision/runs
-   !cd /content/ChessVision && python scripts/convert_chessred.py --root /content/chessred --out data/chessred && python scripts/train.py --data data/chessred/data.yaml --epochs 50 --imgsz 832 --batch 16 --device 0 --model yolov8n.pt --workers 2 --name photo && python scripts/export_onnx.py --imgsz 832 --photo --out models/chessvision_yolo_photo.onnx && python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json && zip -j photo_model.zip models/chessvision_yolo_photo.onnx models/chessvision_yolo_photo.json docs/results_photo.json && cp photo_model.zip /content/drive/MyDrive/chessvision/
+   !cd /content/ChessVision && python scripts/convert_chessred.py --root /content/chessred --out data/chessred && python scripts/train.py --data data/chessred/data.yaml --epochs 50 --imgsz 832 --batch 16 --device 0 --model yolov8n.pt --workers 2 --name photo && python scripts/export_onnx.py --imgsz 832 --out models/chessvision_yolo_photo.onnx && python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json && zip -j photo_model.zip models/chessvision_yolo_photo.onnx models/chessvision_yolo_photo.json docs/results_photo.json && cp photo_model.zip /content/drive/MyDrive/chessvision/
    ```
 
    Approve the Drive prompt quickly: the mount gives up after about a minute
@@ -51,8 +51,7 @@ is limited. So the work is split in two, with Google Drive in between:
    `from google.colab import files; files.download('/content/ChessVision/photo_model.zip')`.
 
 3. Put `chessvision_yolo_photo.onnx` and `.json` in `models/` and
-   `results_photo.json` in `docs/`. The app lists it as
-   *YOLOv8 for real 3-D pieces (phone photos)*.
+   `results_photo.json` in `docs/`. The app loads it automatically.
 
 ## B. Your own chess set (fine-tuning)
 
@@ -74,7 +73,7 @@ boxes have to be drawn by hand.
    !mkdir -p /content/chessred && tar xf /content/drive/MyDrive/chessvision/chessred_subset.tar -C /content/chessred
    !cd /content && rm -rf ChessVision && git clone -q https://github.com/hassan-src-io/ChessVision && pip -q install ultralytics python-chess && unzip -q -o /content/drive/MyDrive/chessvision/own_yolo.zip -d /content
    !ln -s /content/drive/MyDrive/chessvision/runs /content/ChessVision/runs
-   !cd /content/ChessVision && python scripts/convert_chessred.py --root /content/chessred --out data/chessred && python scripts/own_photos.py merge --own /content/own --chessred data/chessred && python scripts/train.py --data data/mixed/data.yaml --epochs 25 --imgsz 832 --batch 16 --device 0 --model runs/photo/weights/best.pt --workers 2 --name own && python scripts/export_onnx.py --imgsz 832 --photo --out models/chessvision_yolo_photo.onnx && python scripts/evaluate_photos.py --data /content/own --images /content/own --out docs/results_own.json && python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json && zip -j own_model.zip models/chessvision_yolo_photo.onnx models/chessvision_yolo_photo.json docs/results_own.json docs/results_photo.json && cp own_model.zip /content/drive/MyDrive/chessvision/
+   !cd /content/ChessVision && python scripts/convert_chessred.py --root /content/chessred --out data/chessred && python scripts/own_photos.py merge --own /content/own --chessred data/chessred && python scripts/train.py --data data/mixed/data.yaml --epochs 25 --imgsz 832 --batch 16 --device 0 --model runs/photo/weights/best.pt --workers 2 --name own && python scripts/export_onnx.py --imgsz 832 --out models/chessvision_yolo_photo.onnx && python scripts/evaluate_photos.py --data /content/own --images /content/own --out docs/results_own.json && python scripts/evaluate_photos.py --data data/chessred --out docs/results_photo.json && zip -j own_model.zip models/chessvision_yolo_photo.onnx models/chessvision_yolo_photo.json docs/results_own.json docs/results_photo.json && cp own_model.zip /content/drive/MyDrive/chessvision/
    ```
 
    If the session is cut off, set it up again (all lines but the last), run
@@ -87,12 +86,3 @@ boxes have to be drawn by hand.
 
    It is scored twice: on the held-out positions of your set, and on ChessReD to
    show that the old set is still read well.
-
-## C. 2-D diagrams (synthetic boards)
-
-```bash
-!apt-get -qq install -y fonts-dejavu-core fonts-freefont-ttf fonts-noto-core fonts-symbola > /dev/null; cd /content && rm -rf ChessVision && git clone -q https://github.com/hassan-src-io/ChessVision && cd ChessVision && pip -q install ultralytics python-chess && python scripts/generate_dataset.py --out data/synth && python scripts/train.py --epochs 50 --imgsz 416 --device 0 --model yolov8n.pt --workers 2 && python scripts/export_onnx.py && python scripts/evaluate.py --detector onnx --out docs/results_yolo_colab.json
-```
-
-Then zip and download `models/chessvision_yolo.onnx` the same way and put it in
-`models/`.

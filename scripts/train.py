@@ -1,11 +1,9 @@
-"""Train the YOLO piece detector.
+"""Train the YOLO piece detector (needs PyTorch, so it runs on Google Colab).
 
-Defaults train a YOLOv8-nano model from scratch (no pretrained download needed)
-on the synthetic dataset. Pass --data to use any YOLO-format dataset, e.g. a
-labelled set of photos of a physical board, and --model yolov8n.pt to start
-from COCO-pretrained weights (downloaded by Ultralytics).
+The defaults train YOLOv8-nano from pretrained weights on the ChessReD photos
+prepared by convert_chessred.py. See scripts/colab_train_yolo.md for the full recipe.
 
-    python scripts/train.py --epochs 40 --imgsz 416
+    python scripts/train.py --epochs 50 --name photo
 """
 
 from __future__ import annotations
@@ -20,14 +18,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", default=os.path.join(ROOT, "data", "synth", "data.yaml"))
-    ap.add_argument("--model", default="yolov8n.yaml")
-    ap.add_argument("--epochs", type=int, default=40)
-    ap.add_argument("--imgsz", type=int, default=416)
-    ap.add_argument("--batch", type=int, default=32)
-    ap.add_argument("--device", default="cpu")
+    ap.add_argument("--data", default=os.path.join(ROOT, "data", "chessred", "data.yaml"))
+    ap.add_argument("--model", default="yolov8n.pt")
+    ap.add_argument("--epochs", type=int, default=50)
+    ap.add_argument("--imgsz", type=int, default=832)
+    ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--device", default="0")
     ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--name", default="chessvision")
+    ap.add_argument("--name", default="photo")
     args = ap.parse_args()
 
     from ultralytics import YOLO
@@ -42,7 +40,7 @@ def main() -> None:
     )
     best = os.path.join(ROOT, "runs", args.name, "weights", "best.pt")
     os.makedirs(os.path.join(ROOT, "models"), exist_ok=True)
-    dst = os.path.join(ROOT, "models", "chessvision_yolo.pt")
+    dst = os.path.join(ROOT, "models", "chessvision_yolo_photo.pt")
     shutil.copy(best, dst)
     print("best weights copied to", dst)
 

@@ -5,9 +5,13 @@ This document explains each algorithm the team implemented, where to find it, an
 ## 1. Vision pipeline
 
 ```
-camera frame ──► board localisation ──► perspective warp ──► piece recognition ──► square mapping ──► FEN
-                 (board_detection.py)                        (detector.py)          (square_mapping.py) (fen.py)
+phone photo ─┬─► board localisation ──► homography H ─┐
+             │   (board_detection.py)                 ├─► square mapping ──► FEN
+             └─► piece detection ─────► base points ──┘   (square_mapping.py) (fen.py)
+                 (detector.py)
 ```
+
+`pipeline.py` runs these steps in order.
 
 ### 1.1 Board localisation (`chessvision/board_detection.py`)
 
@@ -50,42 +54,32 @@ frame on the laptop CPU.
 
 ### 1.2 Piece recognition (`chessvision/detector.py`)
 
-| Back-end | Model | When it is used |
-|---|---|---|
-| `SquareClassifierDetector` | per-square classifier: hand-written HOG + MLP in NumPy | flat boards: scripts and tests |
-| `YoloOnnxDetector` | YOLOv8n trained with Ultralytics on Colab, exported to ONNX, run with OpenCV DNN, NMS via `cv2.dnn.NMSBoxes` | flat boards: scripts and tests |
-| `YoloOnnxDetector` with `input = "photo"` | YOLOv8n trained on real photos of 3-D pieces; runs on the whole photo (section 5) | **the app** |
-| `UltralyticsDetector` | the same model as a `.pt` file | scripts, if `models/chessvision_yolo.pt` exists and PyTorch loads |
+**YOLOv8n**, a small one-stage neural network, looks at the whole photo once and returns a box, a piece type and a
+confidence for every piece. It was trained with Ultralytics on Colab (section 4) and runs here with OpenCV DNN.
 
-The app reads real pieces, so it uses only the photo model. Of the two detectors for flat boards, the classifier
-scores best on the project's test set. YOLO is far more
-accurate on the glyph fonts it was trained on, but generalises poorly to unseen ones (see the README).
+A standing piece rises above its square and hides the one behind it, and straightening the photo stretches
+it out of shape. So pieces are detected in the **original photo**, and only the point where each piece stands
+is projected onto the board.
 
-**Square classifier.** The rectified board is cut into 64 cells. Each cell is described by 1061 features:
-
-* **HOG** (Dalal & Triggs, in `features.hog`): 48×48 cell, 8×8-pixel cells, 9 unsigned orientation
-  bins with linear vote interpolation, and 2×2 blocks with L2-Hys normalisation. That makes
-  25 blocks × 36 = 900 values.
-* Intensity histogram and statistics **relative to the square's own background**, taken from the
-  median of its border ring. This separates white pieces from black pieces regardless of square colour.
-* A 12×12 background-relative thumbnail.
-
-The **MLP** (`chessvision/mlp.py`) has layers 1061 → 256 → 128 → 13 with ReLU and softmax
-cross-entropy. It is trained with He initialisation, mini-batch Adam, cosine learning-rate decay,
-L2 weight decay and square-root class weighting. Class 12 is *empty*. All of this is written in NumPy,
-so the AI component also works where PyTorch can't run.
+1. `letterbox` resizes the photo to 832×832 without changing its proportions and pads the rest.
+2. The network runs, and `yolo_postprocess` keeps the best class of each box above the confidence limit.
+3. **Non-maximum suppression** (`cv2.dnn.NMSBoxes`) removes boxes that overlap a more confident one.
+4. Boxes are scaled back to the original photo.
 
 **Ranking.** Detections are sorted by confidence with our own **merge sort** (`sorting.py`), which is
 stable and O(n log n).
 
 ### 1.3 Square mapping (`chessvision/square_mapping.py`)
 
+* `base_anchor` takes the bottom centre of the box, raised by 20% of the box width, which is about the
+  middle of the piece's base. O(1).
+* `project_points` maps that point onto the 640×640 board with the homography from section 1.1. O(n).
 * `pixel_to_cell`: (x, y) → ⌊y/(S/8)⌋, ⌊x/(S/8)⌋. O(1).
 * `cell_to_matrix`: applies the board orientation (0/90/180/270°) as an index rotation. O(1). Tests
   check that it is a bijection and that it agrees with `matrix_to_cell`.
 * `build_board`: walks the confidence-sorted detections. A **hash table** (`dict`) keyed by square name
   keeps the first, most confident, piece per square and records the rest as conflicts. O(n).
-* `one_king_per_side` (photos only): each side has exactly one king. One pass over the sorted detections with
+* `one_king_per_side`: each side has exactly one king. One pass over the sorted detections with
   two **hash sets** (squares taken, king colours seen): a second king becomes the detector's next best class
   for that piece. O(n · 12).
 * `guess_orientation` uses two cues:
@@ -145,39 +139,9 @@ is *reachable*, not *forced*. For real move advice the app uses:
 `scripts/benchmark_search.py` compares the four searches by states visited, states generated, peak
 frontier size and runtime. The results are in `docs/search_benchmark.md`.
 
-## 4. Synthetic data (`chessvision/synth.py`)
+## 4. Training on real photos
 
-Training data is rendered, so labels are exact and unlimited:
-
-* **Positions.** 55% come from random legal games (captures favoured, so material thins out
-  realistically). 45% are random scatters with both kings.
-* **Pieces.** Pieces are chess glyphs from the installed fonts that really draw them (two on Windows;
-  DejaVu, FreeFont, Noto Sans Symbols 2 and others on Linux/Colab), in three styles: filled ivory with a dark
-  stroke, diagram outline, and filled black. The label is the glyph's *ink* bounding box.
-* **Boards.** Eight colour palettes with jitter, optional grid lines and coordinate labels, and all four
-  orientations, with the light/dark pattern following real chess squares.
-* **Augmentation.** Corner jitter (an imperfect warp), resolution loss, brightness and contrast changes,
-  colour cast, a lighting gradient, a soft shadow, blur, Gaussian noise and JPEG artefacts.
-* **Scenes.** A board, optionally framed, is placed on a cluttered background with rotation and
-  perspective tilt. The board stays fully in view. These scenes test the whole pipeline.
-
-**Known limitation.** The renderer produces 2-D diagram-style pieces, which matches screens, printed
-diagrams and flat boards. Physical 3-D pieces need real photos, which is what section 5 is about.
-
-## 5. Real photos of 3-D pieces
-
-A standing piece rises above its square and hides the one behind it, and straightening the photo stretches
-it out of shape. So the order changes: pieces are detected in the **original photo**, and only the point
-where each piece stands is projected onto the board.
-
-### 5.1 From a box to a square
-
-* `base_anchor` takes the bottom centre of the box, raised by 20% of the box width, which is about the
-  middle of the piece's base. O(1).
-* `project_points` maps that point onto the 640×640 board with the homography from section 1.1. O(n).
-* The usual steps follow: one piece per square, one king per side, orientation, FEN.
-
-### 5.2 Labelling our own photos automatically (`chessvision/autolabel.py`)
+### 4.1 Labelling our own photos automatically (`chessvision/autolabel.py`)
 
 Training needs a box around every piece. Instead of drawing them by hand, we set up **known positions**
 (`scripts/own_photos.py prepare` prints the diagrams) and let the program work out the boxes:
@@ -194,7 +158,7 @@ Training needs a box around every piece. Instead of drawing them by hand, we set
    boxes with projected ones **greedily, by highest overlap (IoU) first**, and takes the *name* from the
    known position. A projected box is used only where no detection fits.
 
-### 5.3 Training and testing
+### 4.2 Training and testing
 
 * **Transfer learning.** YOLOv8n starts from pretrained weights, learns from 1,442 ChessReD photos, and is
   then fine-tuned on those photos mixed with ours. Ours are repeated to make up 30% of the mix, so that the

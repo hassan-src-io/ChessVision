@@ -17,7 +17,7 @@ import streamlit as st
 from chessvision.board_detection import find_board_corners
 from chessvision.camera import grab_ip_webcam_photo, ip_webcam_video_url, open_camera, read_frame
 from chessvision.constants import CLASS_SYMBOLS, SYMBOL_TO_NAME
-from chessvision.detector import available_detectors, load_detector
+from chessvision.detector import load_detector
 from chessvision.engine import find_stockfish, recommend_move
 from chessvision.fen import (PositionMeta, board_to_fen, board_to_placement, placement_to_board,
                              plausible_castling, square_to_rc)
@@ -32,7 +32,7 @@ st.set_page_config(page_title="ChessVision", page_icon="♞", layout="wide")
 @st.cache_resource
 def get_detector():
     """The YOLO model for real 3-D pieces, or None if its file is missing."""
-    return load_detector("photo") if "photo" in available_detectors() else None
+    return load_detector()
 
 
 def to_rgb(img: np.ndarray) -> np.ndarray:

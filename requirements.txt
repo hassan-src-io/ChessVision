@@ -1,11 +1,7 @@
-# Core (runs everywhere, no PyTorch needed)
+# YOLO training needs ultralytics and PyTorch, which Colab installs (scripts/colab_train_yolo.md).
 numpy>=1.26
 opencv-python>=4.9
-pillow>=10.0
 python-chess>=1.10
 streamlit>=1.40
 pandas>=2.0
 pytest>=8.0
-
-# YOLO training / .pt inference (needs PyTorch)
-ultralytics>=8.2
